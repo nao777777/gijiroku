@@ -46,14 +46,25 @@ function build(note) {
   const df = new Map(), W = S.map(s => new Set(words(s.t)));
   for (const w of W) for (const x of w) df.set(x, (df.get(x) || 0) + 1);
   const score = S.map((s, i) => { let v = 0; for (const x of W[i]) v += Math.log(1 + df.get(x)); return (v / Math.sqrt(3 + s.t.length / 12)) * (s.star ? 3 : 1) * (/\d/.test(s.t) ? 1.15 : 1) * (s.t.length < 12 ? .4 : 1) + (s.star ? 5 : 0); });
-  const max = Math.max(3, Math.min(10, Math.round(S.length / 8))), got = [];
+  const max = Math.max(3, Math.min(S.length > 400 ? 20 : 10, Math.round(S.length / 8))), got = [];
   for (const i of S.map((_, i) => i).sort((a, b) => score[b] - score[a])) {
     if (got.length >= max || score[i] <= 0) break;
     if (used.has(S[i]) && !S[i].star) continue;
     if (got.some(j => { let c = 0; for (const x of W[i]) if (W[j].has(x)) c++; return c / Math.max(1, Math.min(W[i].size, W[j].size)) > .7; })) continue;
     got.push(i);
   }
-  return { points: got.sort((a, b) => a - b).map(i => pick(S[i], { star: !!S[i].star })), decisions, todos, open, words: keywords(S) };
+  // 30分を超える録音は、時間ごとの話題も出す
+  const end = note.segs?.at(-1)?.b || 0, flow = [];
+  if (end > 1800) {
+    const step = end > 10800 ? 1200 : 600, G = [];
+    S.forEach((s, i) => { (G[note.segs[s.i].a / step | 0] ??= []).push(i); });
+    const inG = new Map(); G.forEach(g => { for (const w of new Set(g.flatMap(i => [...W[i]]))) inG.set(w, (inG.get(w) || 0) + 1); });
+    const total = G.filter(Boolean).length;
+    G.forEach((g, k) => { const f = new Map(); for (const i of g) for (const w of W[i]) f.set(w, (f.get(w) || 0) + 1);
+      const ws = [...f].map(([w, c]) => [w, c * Math.log(1 + total / inG.get(w)) * Math.sqrt(w.length)]).sort((a, b) => b[1] - a[1]).slice(0, 4).map(x => x[0]);
+      const top = g.reduce((a, i) => score[i] > score[a] ? i : a, g[0]); flow.push({ at: k * step, words: ws, text: S[top].t, to: note.segs[S[top].i].a }); });
+  }
+  return { flow, points: got.sort((a, b) => a - b).map(i => pick(S[i], { star: !!S[i].star })), decisions, todos, open, words: keywords(S) };
 }
 
 const JA = /[\u3040-\u30ff\u3400-\u9fff\uff00-\uffef、。]/;
@@ -84,6 +95,24 @@ function assign(segs, turns) {
   return { segs: out, count: order.size };
 }
 
+// 区切りごとに見つかった声を全体で見比べ、同じ人をまとめる。
+// voices: [{ v: 声の特徴, d: 話した秒数 }] → それぞれの話者番号
+const NEAR = .5, dot = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
+function merge(voices, count) {
+  const big = voices.map((x, i) => i).filter(i => voices[i].v && voices[i].d >= 2.5), base = big.length ? big : voices.map((x, i) => i).filter(i => voices[i].v);
+  const G = base.map(i => ({ ids: [i], sum: voices[i].v.map(a => a * Math.min(voices[i].d, 20)) })), unit = g => { const n = Math.hypot(...g.sum); return g.sum.map(a => a / n); };
+  for (const g of G) g.u = unit(g);
+  while (G.length > 1) {
+    let best = -1, a = 0, b = 0;
+    for (let i = 0; i < G.length; i++) for (let j = i + 1; j < G.length; j++) { const s = dot(G[i].u, G[j].u); if (s > best) { best = s; a = i; b = j; } }
+    if (count ? G.length <= count : best < NEAR) break;
+    G[a].ids.push(...G[b].ids); G[a].sum = G[a].sum.map((x, k) => x + G[b].sum[k]); G[a].u = unit(G[a]); G.splice(b, 1);
+  }
+  const out = voices.map(() => null); G.forEach((g, k) => { for (const i of g.ids) out[i] = k; });
+  voices.forEach((x, i) => { if (out[i] == null && x.v && G.length) out[i] = G.reduce((a, g, k) => dot(g.u, x.v) > dot(G[a].u, x.v) ? k : a, 0); });
+  return out;
+}
+
 const applyWords = (t, dict) => dict.reduce((s, d) => d.from && d.from !== d.to ? s.split(d.from).join(d.to) : s, t);
 // 直した部分だけを取り出す（「機会」→「機械」など）。広すぎる変更は覚えない
 function learn(a, b) {
@@ -96,6 +125,6 @@ function learn(a, b) {
   const from = a.slice(i, a.length - j), to = b.slice(i, b.length - j);
   return from.length >= 2 && from.length <= 16 && to && to.length <= 20 && !/[。、]/.test(from + to) ? { from, to } : null;
 }
-const api = { build, assign, applyWords, learn, clean, due };
+const api = { build, assign, merge, applyWords, learn, clean, due };
 if (typeof module === 'object') module.exports = api; else self.Minutes = api;
 })();

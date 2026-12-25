@@ -104,14 +104,28 @@ function feed(i16) {
   postMessage({ type: 'heard', sec: fed / SR, speaking: vad.isDetected() });
 }
 
-async function diarize(i16, count) {
-  await boot();
-  await fetchModel(['speaker']);
-  postMessage({ type: 'preparing' });
+let sd = null;
+async function diarize(i16) {
+  if (!sd) {
+    await boot(); await fetchModel(['speaker']);
+    importScripts('voice.js', 'vendor/ort.js');
+    ort.env.wasm.numThreads = 1; ort.env.wasm.wasmBinary = await get('vendor/ort.wasm', () => {}); ort.env.wasm.wasmPaths = { mjs: new URL('vendor/ort-loader.js', location.href).href };
+    await Voice.load(ort, M.FS.readFile('/spk.onnx'));
+    sd = createOfflineSpeakerDiarization(M, { segmentation: { pyannote: { model: '/seg.onnx', windowShiftRatio: .25 }, numThreads: 1, debug: 0, provider: 'cpu' }, embedding: { model: '/spk.onnx', numThreads: 1, debug: 0, provider: 'cpu' }, clustering: { numClusters: -1, threshold: .6 }, minDurationOn: .3, minDurationOff: .5 });
+    drop('seg.onnx', 'spk.onnx');
+  }
   const x = new Float32Array(i16.length); for (let i = 0; i < x.length; i++) x[i] = i16[i] / 32768;
-  const sd = createOfflineSpeakerDiarization(M, { segmentation: { pyannote: { model: '/seg.onnx', windowShiftRatio: .25 }, numThreads: 1, debug: 0, provider: 'cpu' }, embedding: { model: '/spk.onnx', numThreads: 1, debug: 0, provider: 'cpu' }, clustering: { numClusters: count || -1, threshold: .6 }, minDurationOn: .3, minDurationOff: .5 });
-  const r = sd.process(x); sd.free(); drop('seg.onnx', 'spk.onnx');
-  postMessage({ type: 'speakers', turns: r.map(t => ({ a: t.start, b: t.end, s: t.speaker })), heap: M.HEAPU8.length });
+  const turns = sd.process(x).map(t => ({ a: t.start, b: t.end, s: t.speaker })), voices = {};
+  for (const s of new Set(turns.map(t => t.s))) voices[s] = await sample(x, turns, s);
+  postMessage({ type: 'speakers', turns, voices, heap: M.HEAPU8.length });
+}
+// その話者だけが話している長めの発言を最大20秒集めて、声の特徴を出す
+async function sample(x, turns, s) {
+  const mine = turns.filter(t => t.s === s).sort((a, b) => (b.b - b.a) - (a.b - a.a)), d = mine.reduce((a, t) => a + t.b - t.a, 0), parts = []; let n = 0;
+  for (const t of mine) { const p = x.subarray(t.a * SR | 0, Math.min(t.b, t.a + 10) * SR | 0); parts.push(p); n += p.length; if (n > SR * 20) break; }
+  if (n < SR * .4) return { v: null, d };
+  const y = new Float32Array(n); let o = 0; for (const p of parts) { y.set(p, o); o += p.length; }
+  return { v: await Voice.embed(y), d };
 }
 
 const jobs = {
@@ -119,6 +133,6 @@ const jobs = {
   reset: m => { vad.reset(); hist = new Float32Array(0); histAt = fed = 0; base = m.offset || 0; },
   pcm: m => feed(m.pcm),
   flush: () => { vad.flush(); drain(); postMessage({ type: 'done' }); },
-  diarize: m => diarize(m.pcm, m.count),
+  diarize: m => diarize(m.pcm),
 };
 onmessage = ({ data }) => { queue = queue.then(() => jobs[data.type](data)).catch(e => postMessage({ type: 'error', on: data.type, message: String(e?.message || e) })); };

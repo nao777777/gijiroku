@@ -24,6 +24,8 @@ python3 -m http.server 8000
 | `app.js` | 画面、保存、録音の進行 |
 | `engine.js` | 発話の検出、文字起こし、話者の区別（ワーカー） |
 | `minutes.js` | 要点、決定事項、ToDo、保留の抽出と、話者の割り当て |
+| `importer.js` | 音声ファイルを少しずつ読む |
+| `voice.js` | 声の特徴を計算し、長い録音でも同じ人をまとめる |
 | `export.js` | Word、ZIP、WAVの作成 |
 | `models/` | モデル（分割して圧縮） |
 | `tools/build-vendor.py` | npmの `sherpa-onnx` 2.0.4 からブラウザ用の `vendor/` を作る |

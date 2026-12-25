@@ -2,15 +2,16 @@
 'use strict';
 (() => {
 const T = Uint32Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
-const crc = b => { let c = ~0; for (let i = 0; i < b.length; i++) c = T[(c ^ b[i]) & 255] ^ (c >>> 8); return ~c >>> 0; };
+const crc = (b, p = 0) => { let c = ~p; for (let i = 0; i < b.length; i++) c = T[(c ^ b[i]) & 255] ^ (c >>> 8); return ~c >>> 0; };
 const enc = new TextEncoder();
 function zip(files) {
   const out = [], dir = []; let at = 0, n = 0;
   for (const [name, data] of files) {
-    const nm = enc.encode(name), b = typeof data === 'string' ? enc.encode(data) : data, c = crc(b);
+    const nm = enc.encode(name), b = typeof data === 'string' ? enc.encode(data) : data.blob || data, c = data.blob ? data.crc : crc(b);
+    const size = b.size ?? b.length;
     const head = (sig, extra) => { const a = new Uint8Array(sig === 0x04034b50 ? 30 : 46), v = new DataView(a.buffer); let o = 0; const p2 = x => { v.setUint16(o, x, true); o += 2; }, p4 = x => { v.setUint32(o, x, true); o += 4; };
-      p4(sig); if (extra) p2(20); p2(20); p2(0x800); p2(0); p2(0); p2(0x5821); p4(c); p4(b.length); p4(b.length); p2(nm.length); p2(0); if (extra) { p2(0); p2(0); p2(0); p4(0); p4(at); } return a; };
-    dir.push(head(0x02014b50, true), nm); const h = head(0x04034b50); out.push(h, nm, b); at += h.length + nm.length + b.length; n++;
+      p4(sig); if (extra) p2(20); p2(20); p2(0x800); p2(0); p2(0); p2(0x5821); p4(c); p4(size); p4(size); p2(nm.length); p2(0); if (extra) { p2(0); p2(0); p2(0); p4(0); p4(at); } return a; };
+    dir.push(head(0x02014b50, true), nm); const h = head(0x04034b50); out.push(h, nm, b); at += h.length + nm.length + size; n++;
   }
   const size = dir.reduce((a, b) => a + b.length, 0), e = new DataView(new ArrayBuffer(22));
   e.setUint32(0, 0x06054b50, true); e.setUint16(8, n, true); e.setUint16(10, n, true); e.setUint32(12, size, true); e.setUint32(16, at, true);
@@ -38,10 +39,11 @@ function docx(d) {
     ['word/styles.xml', `<?xml version="1.0" encoding="UTF-8"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${st('Title', 'Title')}${st('Heading1', 'heading 1')}</w:styles>`],
     ['word/document.xml', doc]]);
 }
-function wav(chunks) {
-  const n = chunks.reduce((a, c) => a + c.byteLength, 0), h = new DataView(new ArrayBuffer(44)), s = (o, t) => [...t].forEach((c, i) => h.setUint8(o + i, c.charCodeAt(0)));
+function wavHead(n) {
+  const h = new DataView(new ArrayBuffer(44)), s = (o, t) => [...t].forEach((c, i) => h.setUint8(o + i, c.charCodeAt(0)));
   s(0, 'RIFF'); h.setUint32(4, 36 + n, true); s(8, 'WAVEfmt '); h.setUint32(16, 16, true); h.setUint16(20, 1, true); h.setUint16(22, 1, true); h.setUint32(24, 16000, true); h.setUint32(28, 32000, true); h.setUint16(32, 2, true); h.setUint16(34, 16, true); s(36, 'data'); h.setUint32(40, n, true);
-  return new Blob([h.buffer, ...chunks], { type: 'audio/wav' });
+  return new Uint8Array(h.buffer);
 }
-self.Files = { zip, docx, wav };
+const wav = chunks => new Blob([wavHead(chunks.reduce((a, c) => a + c.byteLength, 0)), ...chunks], { type: 'audio/wav' });
+self.Files = { zip, docx, wav, wavHead, crc };
 })();
