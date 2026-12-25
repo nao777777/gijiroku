@@ -1,16 +1,18 @@
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="ja" translate="no">
 <head>
 <meta charset="utf-8">
 <title>手元の議事録</title>
 <meta name="claude:search" content="スマホやパソコンのブラウザで動く議事録アプリ。録音するか音声ファイルを選ぶと、文字起こし、話者の区別、要点・決定事項・ToDoのまとめまでを端末の中だけで行う。白地に緑の録音ボタンが付いた一覧画面、録音画面、議事録画面がある。ボイスレコーダー、文字起こしツール。">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src blob:; worker-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src blob:; worker-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'">
+<meta name="google" content="notranslate">
+<meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#00a86b">
 <link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon.svg"><link rel="apple-touch-icon" href="icon-180.png">
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body spellcheck="false">
 <main id="home" class="view">
   <header class="top"><h1>手元の議事録</h1><button id="openSet" class="quiet">設定</button></header>
   <div class="find"><input id="q" type="search" placeholder="言葉で探す" aria-label="議事録を検索" autocomplete="off"></div>

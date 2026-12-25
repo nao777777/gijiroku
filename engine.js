@@ -1,6 +1,13 @@
 // 音声処理ワーカー。発話区間の検出・文字起こし・話者の区別を、すべてこの端末の中で行う。
 // 通信するのは、同じ場所に置かれたモデルファイルの取得だけ。
 'use strict';
+// 画面側の通信制限（CSP）はワーカーに及ばないことがあるため、ここでも同じ場所からの受け取り以外を止める
+{
+  const real = self.fetch.bind(self), here = u => new URL(u, location.href).origin === location.origin || String(u).startsWith('blob:' + location.origin);
+  const lock = (k, value) => { for (let o = self; o; o = Object.getPrototypeOf(o)) if (Object.hasOwn(o, k)) try { delete o[k]; } catch { /* 消せない場合は上書きする */ } Object.defineProperty(self, k, { value, writable: false, configurable: false }); };
+  lock('fetch', (r, o = {}) => { const u = typeof r === 'string' || r instanceof URL ? String(r) : r.url, m = String(o.method || r.method || 'GET').toUpperCase(); return here(u) && m === 'GET' && !o.body ? real(u, { cache: o.cache || 'default', credentials: 'same-origin', referrerPolicy: 'no-referrer' }) : Promise.reject(new TypeError('blocked')); });
+  for (const k of ['XMLHttpRequest', 'WebSocket', 'WebSocketStream', 'EventSource', 'WebTransport', 'BroadcastChannel', 'Worker']) if (k in self) lock(k, undefined);
+}
 importScripts('vendor/sherpa.js', 'vendor/asr.js', 'vendor/vad.js', 'vendor/speaker-diarization.js');
 const SR = 16000, CACHE = 'gijiroku-models-2', WASM = '2.0.4-1', ORT = '1.22.0';
 let M, vad, rec, model, fed = 0, queue = Promise.resolve();
