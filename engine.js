@@ -33,13 +33,19 @@ async function get(url, onBytes, ver = null) {
 }
 
 // 配布時に縮めたファイルを元に戻す
-const unzip = async (name, b) => name.endsWith('.gz.bin') ? new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()) : b;
+const B85 = new Uint8Array(256); [...'0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+-;<=>?@^_`{|}~'].forEach((c, i) => { B85[c.charCodeAt(0)] = i; });
+function b85(t, size) {
+  const o = new Uint8Array(t.length / 5 * 4);
+  for (let i = 0, j = 0; i < t.length; i += 5, j += 4) { const v = (((B85[t[i]] * 85 + B85[t[i + 1]]) * 85 + B85[t[i + 2]]) * 85 + B85[t[i + 3]]) * 85 + B85[t[i + 4]]; o[j] = v / 16777216; o[j + 1] = v >>> 16; o[j + 2] = v >>> 8; o[j + 3] = v; }
+  return o.subarray(0, size);
+}
+const unzip = async (name, b) => name.endsWith('.b85.txt') || name.endsWith('.gz.bin') ? new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()) : b;
 
 // 壊れて保存されていたら、一度だけ取り直す
-async function piece([path, size, zipped], tick) {
+async function piece([path, size, zipped, real], tick) {
   for (let again = false; ; again = true) {
     let seen = 0; const raw = await get('models/' + path, n => { seen += n; tick(n); }, zipped);
-    const b = await unzip(path, raw).catch(() => null);
+    const b = await unzip(path, real ? b85(raw, real) : raw).catch(() => null);
     if (b?.length === size) return b;
     await caches.open(CACHE).then(c => c.delete('models/' + path + '?v=' + zipped)).catch(() => {}); tick(-seen);
     if (again) throw new Error('fetch: ' + path);

@@ -117,7 +117,7 @@ function status() {
   if (!owner) h.innerHTML = '<div class="card"><p>別のタブでも開いています。録音はそちらのタブで行ってください。</p></div>';
   else if (failMsg) { h.innerHTML = `<div class="card"><p>${esc(failMsg)}</p><button>もう一度試す</button></div>`; h.querySelector('button').onclick = retry; }
   else if (W && !ready && stage === '準備中') h.innerHTML = `<div class="card"><p><b>文字起こしの準備中${pc}</b><br>このデータを受け取るのは最初の1回だけです。待たずに録音を始められます。</p><progress max="1" ${prog == null ? '' : `value="${prog}"`}></progress></div>`;
-  else if (!known && !W) { h.innerHTML = '<div class="card"><p><b>最初に文字起こしデータを入れます</b><br>約200MB、1回だけです。Wi-Fiをおすすめします。</p><button id="prep">データを入れる</button> <button class="quiet" id="pick">高精度版を選ぶ</button></div>'; $('pick').hidden = !!self.claude; $('prep').onclick = () => engine(); $('pick').onclick = settings; }
+  else if (!known && !W) { h.innerHTML = `<div class="card"><p><b>最初に文字起こしデータを入れます</b><br>約${self.claude ? 240 : 200}MB、1回だけです。Wi-Fiをおすすめします。</p><button id="prep">データを入れる</button> <button class="quiet" id="pick">高精度版を選ぶ</button></div>`; $('pick').hidden = !!self.claude; $('prep').onclick = () => engine(); $('pick').onclick = settings; }
   else h.innerHTML = rest ? `<div class="card"><p>前回途中で終わった録音を復元しました。続きから文字にします。</p></div>` : '';
   const j = $('job'), n = open; if (!n) return;
   const wait = n.state === 'todo'; j.hidden = !(wait || n.busy); if (j.hidden) return;
@@ -151,7 +151,7 @@ async function begin() {
     if (d.pcm) { const i = got / CH; got += d.pcm.length; chain = chain.then(() => d.pcm.length && tx('audio', 'readwrite', s => s.put(d.pcm, [n.id, Math.floor(i)]))).then(() => { if (d.pcm.length) n.chunks = Math.floor(i) + 1; pump(); }).catch(() => { if (live === n && !stop.on) { stop(); dialog('<h2>録音を止めました</h2><p>端末の空き容量が足りません。ここまでの録音は保存しました。</p><p>不要な議事録の音声を消すと、空きが増えます。</p><div class="opts"><button data-x class="main">閉じる</button></div>'); } }); if (d.end) { n.sec = got / 16000; ended(chain); } }
   };
   start.fin = fin; stream.getTracks()[0].onended = () => { if (live) { toast('マイクが切れたため、ここまでを保存しました', null, null, 6000); stop(); } };
-  $('live').innerHTML = `<p class="hint">話すと、少し遅れてここに文字が出ます。${self.isSecureContext && 'wakeLock' in navigator ? '' : '画面が消えないように設定してください。'}録音中はこの画面を開いたままにしてください。</p>`;
+  $('live').innerHTML = `<p class="hint">話すと、少し遅れてここに文字が出ます。${!self.claude && self.isSecureContext && 'wakeLock' in navigator ? '' : '<b>画面が消えると録音が止まります。スマホの設定で、画面が消えるまでの時間を長くしてください。</b>'}録音中はこの画面を開いたままにしてください。</p>`;
   $('memo').value = ''; $('pause').textContent = '一時停止'; $('pause').classList.remove('on'); $('recState').textContent = '録音中'; document.querySelector('.stage').className = 'stage';
   show('rec'); tick(); awake(); if (room < 4) toast(`空き容量で録音できるのは約${Math.max(0, room).toFixed(1)}時間です`, null, null, 7000);
   ctx.onstatechange = () => { if (!live || paused) return; const on = ctx?.state === 'running'; $('recState').textContent = on ? '録音中' : '録音が止まっています。画面に触れると再開します'; document.querySelector('.stage').classList.toggle('off', !on); }; navigator.storage?.persist?.().catch(() => {}); pump();
@@ -328,7 +328,7 @@ function restore(n) {
 async function settings() {
   const hi = await fetch('models/manifest.json').then(r => r.json()).then(j => !!j.accurate).catch(() => true);
   const e = await navigator.storage?.estimate?.().catch(() => null);
-  dialog(`<h2>設定</h2><h3>文字起こしの精度</h3><label class="ck"><input type="radio" name="m" value="light" ${model() === 'light' ? 'checked' : ''}><span><b>標準</b>（約200MB）<br>スマホ向け。速くて軽い</span></label><label class="ck" ${hi ? '' : 'hidden'}><input type="radio" name="m" value="accurate" ${model() === 'accurate' ? 'checked' : ''}><span><b>高精度</b>（約520MB）<br>パソコン向け。誤りが減る。iPhoneではメモリ不足で動かないことがあります</span></label>
+  dialog(`<h2>設定</h2><h3>文字起こしの精度</h3><label class="ck"><input type="radio" name="m" value="light" ${model() === 'light' ? 'checked' : ''}><span><b>標準</b>（約${self.claude ? 240 : 200}MB）<br>スマホ向け。速くて軽い</span></label><label class="ck" ${hi ? '' : 'hidden'}><input type="radio" name="m" value="accurate" ${model() === 'accurate' ? 'checked' : ''}><span><b>高精度</b>（約520MB）<br>パソコン向け。誤りが減る。iPhoneではメモリ不足で動かないことがあります</span></label>
   <h3>話者</h3><label class="ck"><input id="sp" type="checkbox" ${set.split ? 'checked' : ''}><span>終わったら自動で話者を分ける</span></label>
   <h3>言葉の登録</h3><p>人名や専門用語の間違いを、いつも自動で直します。</p><div id="dc"></div><button id="da" class="quiet">言葉を追加</button>
   <h3>控えと移行</h3><p>文字とまとめをファイルに保存します（音声は含みません）。</p><div class="opts"><button id="bk">控えを保存</button><button id="rs">控えから戻す</button><input id="rf" type="file" accept=".json,application/json" hidden><button data-x class="main">閉じる</button></div><p>${e?.usage ? `使用中の容量 約${Math.round(e.usage / 1e6)}MB。` : ''}データはこのブラウザの中だけにあります。閲覧データを消すと議事録も消えるため、控えを残してください。</p>`, (d, close) => {

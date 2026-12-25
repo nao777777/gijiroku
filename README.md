@@ -32,7 +32,7 @@ python3 -m http.server 8000
 | `models/` | モデル（分割して圧縮） |
 | `tools/build-vendor.py` | npmの `sherpa-onnx` 2.0.4 からブラウザ用の `vendor/` を作る |
 | `tools/stamp.py` | `sw.js` の版番号を更新する |
-| `tools/make-publish.sh` | ClaudeのArtifact用の版を作る |
+| `tools/make-publish.sh` | ClaudeのArtifact用の版を作る（モデルは `tools/text-models.py` で文字に変換する） |
 
 ## 更新するとき
 
