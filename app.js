@@ -10,7 +10,7 @@ const KIND = { 会議: ['要点', '決定事項', 'ToDo', '保留・確認が必
 /* ---- 保存（この端末のブラウザの中だけ） ---- */
 const dbp = new Promise((ok, ng) => { const r = indexedDB.open('gijiroku', 1); r.onupgradeneeded = () => { r.result.createObjectStore('notes', { keyPath: 'id' }); r.result.createObjectStore('audio'); r.result.createObjectStore('set'); }; r.onsuccess = () => ok(r.result); r.onerror = () => ng(r.error); });
 const tx = async (st, mode, f) => { const d = await dbp; return new Promise((ok, ng) => { const t = d.transaction(st, mode), r = f(t.objectStore(st)); t.oncomplete = () => ok(r?.result); t.onerror = t.onabort = () => ng(t.error); }); };
-const save = n => tx('notes', 'readwrite', s => s.put(n));
+const save = n => owner ? tx('notes', 'readwrite', s => s.put(n)) : Promise.resolve(toast('別のタブで開いているため、ここでの変更は保存されません', null, null, 5000));
 const range = (id, a = 0, b = 1e9) => IDBKeyRange.bound([id, a], [id, b]);
 const part = (n, a, b) => tx('audio', 'readonly', s => s.getAll(range(n.id, a, b - 1)));      // a番目からb番目の手前まで
 let notes = [], set = { model: '', split: true, dict: [], ready: {} };
@@ -19,13 +19,12 @@ const saveSet = () => tx('set', 'readwrite', s => s.put(set, 'main'));
 /* ---- 小さな部品 ---- */
 let tt; function toast(msg, label, fn, ms = 3200) { const t = $('toast'); t.innerHTML = `<span>${esc(msg)}</span>${label ? `<button>${esc(label)}</button>` : ''}`; if (label) t.lastChild.onclick = () => { t.classList.remove('on'); fn(); }; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), label ? 8000 : ms); }
 function dialog(html, bind) { const d = $('dlg'); if (d.open) d.close(); d.innerHTML = html; d.onclick = e => { if (e.target === d) d.close(); }; d.querySelectorAll('[data-x]').forEach(b => b.onclick = () => d.close()); bind?.(d, () => d.close()); d.showModal(); }
-const ask = (title, body, yes, bad) => new Promise(ok => dialog(`<h2>${esc(title)}</h2><p>${esc(body)}</p><div class="opts"><button id="yes" class="${bad ? 'bad' : 'main'}">${esc(yes)}</button><button data-x>やめる</button></div>`, (d, close) => { let v = false; d.querySelector('#yes').onclick = () => { v = true; close(); }; d.addEventListener('close', () => ok(v), { once: true }); }));
+const ask = (title, body, yes, bad) => new Promise(ok => dialog(`<h2>${esc(title)}</h2><p>${esc(body)}</p><div class="opts"><button id="yes" class="${bad ? 'bad' : 'main'}">${esc(yes)}</button><button data-x>やめる</button></div>`, (d, close) => { let v = false; d.querySelector('#yes').onclick = () => { v = true; close(); }; const end = () => { if (d.open) return; d.removeEventListener('close', end); ok(v); }; d.addEventListener('close', end); }));      // 直前の画面を閉じた合図は無視する
 const show = v => { for (const x of ['home', 'rec', 'note']) $(x).hidden = x !== v; };
 
 /* ---- 文字起こしの進行 ---- */
-let W = null, ready = false, cur = null, pumping = false, waiter = null, prog = null, stage = '', failMsg = '', live = null, owner = true, rest = 0, split = null, eta = null;
-const phone = matchMedia('(pointer:coarse)').matches;
-const model = () => set.model || (phone ? 'light' : 'light');
+let W = null, ready = false, cur = null, pumping = false, waiter = null, prog = null, stage = '', failMsg = '', live = null, owner = true, rest = 0, split = null, eta = null, loaded = '';
+const model = () => set.model || 'light';
 function onEngine({ data: d }) {
   if (d.type === 'progress') { prog = d.got / d.total; stage = prog < 1 ? '準備中' : '読み込み中'; status(); }
   if (d.type === 'preparing') { stage = '読み込み中'; prog = null; status(); }
@@ -36,11 +35,11 @@ function onEngine({ data: d }) {
   if (d.type === 'speakers') { const w = waiter; waiter = null; w?.(d); }
   if (d.type === 'error') crash(d.message);
 }
-function crash(m) { console.warn(m); W?.terminate(); W = null; ready = false; prog = null; stage = ''; failMsg = /fetch|network|40\d|50\d/i.test(m) ? '文字起こしデータを取得できませんでした。電波の良い場所でもう一度お試しください。' : 'この端末では処理を続けられませんでした。録音は残っています。ほかのアプリを閉じるか、設定で「標準」を選んでお試しください。'; const w = waiter; waiter = null; w?.(null); status(); }
-function engine() { if (W) return; failMsg = ''; ready = false; stage = '準備中'; W = new Worker('engine.js'); W.onmessage = onEngine; W.onerror = e => crash(e.message || 'worker'); W.postMessage({ type: 'load', model: model() }); status(); }
+function crash(m) { console.warn(m); W?.terminate(); W = null; ready = false; prog = null; stage = ''; failMsg = /fetch|network|40\d|50\d/i.test(m) ? '文字起こしデータを取得できませんでした。電波の良い場所でもう一度お試しください。' : 'この端末では処理を続けられませんでした。録音は残っています。ほかのアプリを閉じるか、設定で「標準」を選んでお試しください。'; if (!live) sleep(); const w = waiter; waiter = null; w?.(null); status(); }
+function engine() { if (W) return; loaded = model(); failMsg = ''; ready = false; stage = '準備中'; W = new Worker('engine.js'); W.onmessage = onEngine; W.onerror = e => crash(e.message || 'worker'); W.postMessage({ type: 'load', model: model() }); status(); }
 function drop() { W?.terminate(); W = null; ready = false; }
-const send = (m, tr) => new Promise(ok => { waiter = ok; W.postMessage(m, tr || []); });
-const post = n => { cur = n; n.from = n.segs.length ? n.segs[n.segs.length - 1].b : 0; n.next = Math.floor(n.from / 2); eta = { t: Date.now(), i: n.next }; W.postMessage({ type: 'reset', offset: n.next * 2 }); };
+const send = (m, tr) => new Promise(ok => { if (!W) return ok(null); waiter = ok; W.postMessage(m, tr || []); });
+const post = n => { cur = n; n.from = n.segs.length ? n.segs[n.segs.length - 1].b : 0; n.next = Math.floor(n.from / 2); eta = { t: Date.now(), i: n.next }; n.cut = Math.round((n.from - n.next * 2) * 16000); W.postMessage({ type: 'reset', offset: n.from }); };   // 続きは、最後に文字にした発言の直後から
 
 async function pump() {
   if (pumping || !owner) return;
@@ -51,26 +50,32 @@ async function pump() {
       const n = todo();
       if (!n) { const s = notes.find(x => x.want != null && x.state === 'done'); if (!s) break; awake(); await speakers(s, s.want); continue; }
       if (!ready) { if (!failMsg) engine(); break; }
+      if (cur !== n && loaded !== model()) { drop(); cur = null; engine(); break; }        // 精度の設定が変わった
       if (cur !== n) { post(n); awake(); }
-      const c = await tx('audio', 'readonly', s => s.get([n.id, n.next]));
-      if (c) { if (!await send({ type: 'pcm', pcm: c })) break; n.next++; status(); }
+      let c = await tx('audio', 'readonly', s => s.get([n.id, n.next]));
+      if (!c && n.next < n.chunks && n.state !== 'recording') c = new Int16Array(CH);
+      if (c) { if (n.cut) { c = c.slice(n.cut); n.cut = 0; } if (!await send({ type: 'pcm', pcm: c })) break; n.next++; status(); }
       else if (n.state === 'recording') break;
       else { if (!await send({ type: 'flush' })) break; cur = null; await finish(n); }
     }
   } catch (e) { crash(String(e?.message || e)); }
-  pumping = false; if (!live && !(W && !ready) && !failMsg) sleep(); status();
+  pumping = false; if (!live && (failMsg || !(W && !ready))) sleep(); status();
 }
 function addSeg(g) {
-  const n = cur; if (g.a < n.from - .3 && n.from) return;
+  const n = cur;
   g.id = n.id + '-' + (g.a * 100 | 0); g.raw = g.text; g.text = Minutes.applyWords(g.text, set.dict); g.sp = null; n.segs.push(g); mark(n);
   if (!(Date.now() - n.kept < 6000)) { n.kept = Date.now(); save(n); }
-  if (n === live) { const L = $('live'), end = L.scrollHeight - L.scrollTop - L.clientHeight < 90; L.querySelector('.hint')?.remove(); L.insertAdjacentHTML('beforeend', `<p data-i="${g.id}"${g.star ? ' class="s"' : ''}>${esc(g.text)}</p>`); if (L.children.length > 150) L.firstChild.remove(); if (end) L.scrollTop = 1e9; }
+  if (n === live) { const L = $('live'); stars(); const end = L.scrollHeight - L.scrollTop - L.clientHeight < 90; L.querySelector('.hint')?.remove(); L.insertAdjacentHTML('beforeend', `<p data-i="${g.id}"${g.star ? ' class="s"' : ''}>${esc(g.text)}</p>`); if (L.children.length > 150) L.firstChild.remove(); if (end) L.scrollTop = 1e9; }
   else if (n === open) { if (n.segs.length === 1) all(); else $('all').insertAdjacentHTML('beforeend', row(n, g, n.segs.length - 1)); }
 }
-const mark = n => { for (const t of n.stars) { let b = null; for (const g of n.segs) if (g.a <= t + .5) b = g; if (b) b.star = true; } };
+// 印の時刻に話していた発言。文字になる前に押された印も、後から正しい発言に付く
+const starred = (n, t) => { let b = null; for (const g of n.segs) if (g.a <= t + .5) b = g; return b; };
+const mark = n => { for (const g of n.segs) g.star = false; for (const t of n.stars) { const b = starred(n, t); if (b) b.star = true; } };
+const stars = () => { for (const p of $('live').querySelectorAll('[data-i]')) p.classList.toggle('s', !!live.segs.find(g => g.id === p.dataset.i)?.star); };
+const settle = n => { const a = document.activeElement; if (n === open && a && $('sum').contains(a)) a.blur(); };        // 入力中の文を先に保存する
 const rebuild = n => { n.sum = Minutes.build(n); n.mine = false; if (!n.named) { const w = n.sum.words; if (w.length > 1) n.title = `${w[0]}・${w[1]}`; } };
 async function finish(n) {
-  mark(n); rebuild(n); n.state = 'done'; delete n.kept; await save(n);
+  mark(n); rebuild(n); n.state = 'done'; delete n.cut; delete n.kept; await save(n);
   if (n === open) { if (n.segs.length && !editing && !on) tab = 'sum'; draw(); toast(n.segs.length ? '文字起こしが終わりました' : '声が見つかりませんでした'); }
   if (set.split && n.segs.length > 1) { n.want = 0; await save(n); }
   if (!open) list();
@@ -93,13 +98,17 @@ async function speakers(n, count) {
   if (job.stop !== 'later') delete n.want;
   const known = turns.filter(t => t.s != null).sort((a, b) => a.a - b.a);
   if (good && known.length) {
-    const g = Minutes.assign(n.segs, known); n.segs = g.segs.map(s => ({ ...s, text: s.edited ? s.text : Minutes.applyWords(s.text, set.dict) }));
-    n.names = Object.fromEntries(Array.from({ length: g.count }, (_, i) => [i, (count ? n.names[i] : '') || '話者' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[i % 26]]));
+    settle(n); const was = n.segs.map(s => [s.a, s.b, s.sp]), old = n.names, hold = n === open && editing;
+    const g = Minutes.assign(n.segs.map(s => s.id === hold ? { ...s, toks: null } : s), known); n.segs = g.segs.map(s => ({ ...s, text: s.edited ? s.text : Minutes.applyWords(s.text, set.dict) }));
+    n.names = Object.fromEntries(Array.from({ length: g.count }, (_, i) => [i, '話者' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[i % 26]]));
+    // 付けた名前は、同じ人が話している時間が最も長い相手に引き継ぐ
+    const share = []; for (const [k, v] of Object.entries(old)) if (!/^話者[A-Z]$/.test(v)) { const d = {}; for (const [a, b, s] of was) if (s === +k) for (const x of n.segs) if (x.sp != null && x.a < b && x.b > a) d[x.sp] = (d[x.sp] || 0) + Math.min(b, x.b) - Math.max(a, x.a); for (const [s, t] of Object.entries(d)) share.push([t, v, s]); }
+    const done = new Set(); for (const [, v, s] of share.sort((a, b) => b[0] - a[0])) if (!done.has('n' + v) && !done.has('s' + s)) { n.names[s] = v; done.add('n' + v).add('s' + s); }
     if (!n.mine) rebuild(n); if (n === open) draw();
   } else if (!job.stop) toast(err ? '話者を分けられませんでした。文字起こしは残っています' : '話者を見分けられませんでした', null, null, 5000);
   await save(n); status();
 }
-function stopSplit(how) { if (!split) return; split.stop = how; const w = waiter; waiter = null; drop(); w?.(null); }
+function stopSplit(how) { if (!split) { if (how === 'user' && open?.busy) { delete open.busy; delete open.want; save(open); status(); } return; } split.stop = how; const w = waiter; waiter = null; drop(); w?.(null); }
 
 /* ---- 進み具合の表示 ---- */
 function status() {
@@ -108,7 +117,7 @@ function status() {
   if (!owner) h.innerHTML = '<div class="card"><p>別のタブでも開いています。録音はそちらのタブで行ってください。</p></div>';
   else if (failMsg) { h.innerHTML = `<div class="card"><p>${esc(failMsg)}</p><button>もう一度試す</button></div>`; h.querySelector('button').onclick = retry; }
   else if (W && !ready && stage === '準備中') h.innerHTML = `<div class="card"><p><b>文字起こしの準備中${pc}</b><br>このデータを受け取るのは最初の1回だけです。待たずに録音を始められます。</p><progress max="1" ${prog == null ? '' : `value="${prog}"`}></progress></div>`;
-  else if (!known && !W) { h.innerHTML = '<div class="card"><p><b>最初に文字起こしデータを入れます</b><br>約160MB、1回だけです。Wi-Fiをおすすめします。</p><button id="prep">データを入れる</button> <button class="quiet" id="pick">高精度版を選ぶ</button></div>'; $('pick').hidden = !!self.claude; $('prep').onclick = () => engine(); $('pick').onclick = settings; }
+  else if (!known && !W) { h.innerHTML = '<div class="card"><p><b>最初に文字起こしデータを入れます</b><br>約200MB、1回だけです。Wi-Fiをおすすめします。</p><button id="prep">データを入れる</button> <button class="quiet" id="pick">高精度版を選ぶ</button></div>'; $('pick').hidden = !!self.claude; $('prep').onclick = () => engine(); $('pick').onclick = settings; }
   else h.innerHTML = rest ? `<div class="card"><p>前回途中で終わった録音を復元しました。続きから文字にします。</p></div>` : '';
   const j = $('job'), n = open; if (!n) return;
   const wait = n.state === 'todo'; j.hidden = !(wait || n.busy); if (j.hidden) return;
@@ -119,13 +128,13 @@ function status() {
   else if (cur === n) { v = n.next / Math.max(1, n.chunks); t = `文字にしています ${Math.floor(v * 100)}%`; const d = n.next - eta.i, m = (Date.now() - eta.t) / d * (n.chunks - n.next) / 60000; if (d > 20) t += m < 1 ? '　まもなく終わります' : `　残り約${Math.ceil(m)}分`; if (n.sec > 1200) t += '。画面を開いたままにしてください。閉じても続きから再開できます'; } else t = '順番を待っています';
   j.querySelector('span').textContent = t; if (v == null) bar.removeAttribute('value'); else bar.value = v;
 }
-function retry() { failMsg = ''; drop(); cur = null; engine(); }
+function retry() { failMsg = ''; drop(); cur = null; engine(); pump(); }
 
 /* ---- 録音 ---- */
-let ctx, node, stream, lock, chain, peaks = [], t0 = 0, got = 0, paused = false, lost = 0;
+let ctx, node, stream, lock, chain, peaks = [], got = 0, paused = false, lost = 0;
 const blank = (at, title) => ({ id: 'n' + at + Math.random().toString(36).slice(2, 6), at, title, named: false, sec: 0, chunks: 0, state: 'recording', segs: [], names: {}, memos: [], stars: [], kind: set.kind || '会議', sum: null });
-async function start() {
-  if (live) return;
+async function start() { if (live || start.on) return; start.on = true; try { await begin(); } finally { start.on = false; } }
+async function begin() {
   if (!owner) return toast('録音は別のタブで行ってください');
   const room = await navigator.storage?.estimate?.().then(e => (e.quota - e.usage) / 115.2e6).catch(() => 99);
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true } }); }
@@ -135,12 +144,11 @@ async function start() {
     await ctx.resume(); await ctx.audioWorklet.addModule('recorder-worklet.js');
     const now = Date.now(); live = blank(now, when(now) + 'の録音'); notes.unshift(live); stopSplit('later'); await save(live);
     node = new AudioWorkletNode(ctx, 'rec', { numberOfOutputs: 1 }); ctx.createMediaStreamSource(stream).connect(node); node.connect(ctx.destination);
-  } catch (e) { stream.getTracks().forEach(t => t.stop()); if (live) { notes.shift(); tx('notes', 'readwrite', s => s.delete(live.id)); live = null; } console.warn(e); return toast('録音を始められませんでした。もう一度お試しください'); }
-  got = 0; paused = false; peaks = []; chain = Promise.resolve(); lost = 0; t0 = Date.now(); let ended;
-  live.ended = undefined; const n = live, fin = new Promise(r => ended = r);
+  } catch (e) { stream.getTracks().forEach(t => t.stop()); ctx.close().catch(() => {}); if (live) { const { id } = live; live = null; notes = notes.filter(n => n.id !== id); tx('notes', 'readwrite', s => s.delete(id)); } console.warn(e); return toast('録音を始められませんでした。もう一度お試しください'); }
+  got = 0; paused = false; peaks = []; chain = Promise.resolve(); lost = 0; let ended, quiet = 0; const n = live, say = $('recState'), usual = () => paused ? '一時停止中' : '録音中', fin = new Promise(r => ended = r);
   node.port.onmessage = ({ data: d }) => {
-    if (d.level != null) { peaks.push(d.level); if (peaks.length > 90) peaks.shift(); live && (live.sec = (got + d.extra) / 16000); tick(); }
-    if (d.pcm) { const i = got / CH; got += d.pcm.length; chain = chain.then(() => d.pcm.length && tx('audio', 'readwrite', s => s.put(d.pcm, [n.id, Math.floor(i)]))).then(() => { if (d.pcm.length) n.chunks = Math.floor(i) + 1; pump(); }).catch(() => { toast('保存できません。端末の空き容量を確認してください', null, null, 9000); }); if (d.end) { n.sec = got / 16000; ended(chain); } }
+    if (d.level != null) { quiet = d.level || paused ? 0 : quiet + 1; if (quiet === 60) say.textContent = '音が入っていません。マイクを確認してください'; if (d.level && /^音が/.test(say.textContent)) say.textContent = usual(); peaks.push(d.level); if (peaks.length > 90) peaks.shift(); live && (live.sec = (got + d.extra) / 16000); tick(); }
+    if (d.pcm) { const i = got / CH; got += d.pcm.length; chain = chain.then(() => d.pcm.length && tx('audio', 'readwrite', s => s.put(d.pcm, [n.id, Math.floor(i)]))).then(() => { if (d.pcm.length) n.chunks = Math.floor(i) + 1; pump(); }).catch(() => { if (live === n && !stop.on) { stop(); dialog('<h2>録音を止めました</h2><p>端末の空き容量が足りません。ここまでの録音は保存しました。</p><p>不要な議事録の音声を消すと、空きが増えます。</p><div class="opts"><button data-x class="main">閉じる</button></div>'); } }); if (d.end) { n.sec = got / 16000; ended(chain); } }
   };
   start.fin = fin; stream.getTracks()[0].onended = () => { if (live) { toast('マイクが切れたため、ここまでを保存しました', null, null, 6000); stop(); } };
   $('live').innerHTML = `<p class="hint">話すと、少し遅れてここに文字が出ます。${self.isSecureContext && 'wakeLock' in navigator ? '' : '画面が消えないように設定してください。'}録音中はこの画面を開いたままにしてください。</p>`;
@@ -167,12 +175,12 @@ async function stop() {
   const n = live; if (!n || stop.on) return; stop.on = true;
   $('recState').textContent = '保存しています'; node.port.postMessage('end');
   await Promise.race([start.fin, new Promise(r => setTimeout(r, 2500))]); await chain;
-  stream.getTracks().forEach(t => { t.onended = null; t.stop(); }); ctx.onstatechange = null; ctx.close(); sleep();
-  n.state = 'todo'; live = null; stop.on = false; await save(n); location.hash = n.id; pump();
+  stream.getTracks().forEach(t => { t.onended = null; t.stop(); }); ctx.onstatechange = null; ctx.close();
+  n.sec = Math.min(n.sec, n.chunks * 2); n.state = 'todo'; live = null; stop.on = false; await save(n).catch(() => {}); location.hash = n.id; pump();
 }
 $('stop').onclick = stop;
-$('pause').onclick = () => { paused = !paused; node.port.postMessage(paused ? 'pause' : 'resume'); $('pause').textContent = paused ? '再開' : '一時停止'; $('pause').classList.toggle('on', paused); $('recState').textContent = paused ? '一時停止中' : '録音中'; document.querySelector('.stage').classList.toggle('off', paused); };
-$('star').onclick = () => { if (!live) return; live.stars.push(live.sec); mark(live); const b = [...$('live').querySelectorAll('[data-i]')].pop(); b?.classList.add('s'); toast('重要な箇所として印を付けました', null, null, 1500); };
+$('pause').onclick = () => { paused = !paused; if (!paused && ctx.state !== 'running') ctx.resume().catch(() => {}); node.port.postMessage(paused ? 'pause' : 'resume'); $('pause').textContent = paused ? '再開' : '一時停止'; $('pause').classList.toggle('on', paused); $('recState').textContent = paused ? '一時停止中' : '録音中'; document.querySelector('.stage').classList.toggle('off', paused); };
+$('star').onclick = () => { if (!live) return; live.stars.push(live.sec); mark(live); stars(); save(live); toast('重要な箇所として印を付けました', null, null, 1500); };
 const memo = () => { const v = $('memo').value.trim(); if (!v || !live) return; live.memos.push({ t: live.sec, text: v }); save(live); $('memo').value = ''; toast('メモを残しました', null, null, 1500); };
 $('memoAdd').onclick = memo; $('memo').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) memo(); };
 
@@ -188,7 +196,9 @@ $('file').onchange = async e => {
     for await (const c of Importer.read(f, p => { if (Date.now() - said > 400) { said = Date.now(); toast(`音声を読み込んでいます ${Math.floor(p * 100)}%`, null, null, 6e6); } })) { box.push(c); len += c.length; if (box.length >= 30) await put(); }
     await put(); if (!len) throw new Error('empty');
     n.sec = len / 16000; n.state = 'todo'; await save(n); notes.push(n); $('toast').classList.remove('on'); navigator.storage?.persist?.().catch(() => {}); if (!live) location.hash = n.id;
-  } catch (err) { console.warn(err); tx('audio', 'readwrite', s => s.delete(range(n.id))).catch(() => {}); toast(err?.name === 'QuotaExceededError' ? '端末の空き容量が足りません' : err?.name === 'TooLarge' ? 'この形式の長いファイルは、このブラウザでは読めません。m4aかmp3でお試しください' : 'このファイルは読み込めませんでした。別の形式（m4a、mp3、wav）でお試しください', null, null, 7000); }
+  } catch (err) { console.warn(err);
+    if (len > 160000 && err?.name !== 'QuotaExceededError') { await put().catch(() => {}); n.sec = Math.min(len / 16000, n.chunks * 2); n.state = 'todo'; await save(n); notes.push(n); toast('ファイルの途中までしか読めませんでした。読めた部分を文字にします', null, null, 7000); if (!live) location.hash = n.id; }
+    else { tx('audio', 'readwrite', s => s.delete(range(n.id))).catch(() => {}); toast(err?.name === 'QuotaExceededError' ? '端末の空き容量が足りません' : err?.name === 'TooLarge' ? 'この形式の長いファイルは、このブラウザでは読めません。m4aかmp3でお試しください' : 'このファイルは読み込めませんでした。別の形式（m4a、mp3、wav）でお試しください', null, null, 7000); } }
   importing = false; pump();
 };
 
@@ -219,7 +229,7 @@ function sum() {
   const L = KIND[n.kind] || KIND.会議;
   el.innerHTML = (s.words.length ? `<div class="chips">${s.words.map(w => `<button data-w="${esc(w)}">${esc(w)}</button>`).join('')}</div>` : '') +
     (s.flow?.length ? `<h2>話題の流れ</h2><ul>${s.flow.map(x => `<li><div class="txt"><b>${esc(x.words.join('・') || '（話題語なし）')}</b><br>${esc(x.text)}</div>${at(x.at)}</li>`).join('')}</ul>` : '') +
-    KEYS.map((k, i) => `<h2>${L[i]}<button class="quiet" data-add="${k}">追加</button></h2>${s[k].length ? '' : '<p class="none">見つかりませんでした</p>'}<ul>${s[k].map(x => { const T = `<div class="txt" contenteditable="plaintext-only" role="textbox" aria-label="${L[i]}" data-k="${k}" data-id="${x.id}">${esc(x.text)}</div>${at(x.at) || '<span></span>'}`; return k === 'todos' ? `<li class="todo${x.done ? ' done' : ''}"><input type="checkbox" aria-label="済んだ" data-c="${x.id}" ${x.done ? 'checked' : ''}>${T}<div class="sub"><label>担当<input data-f="who" data-id="${x.id}" value="${esc(x.who)}" placeholder="未定"></label><label>期限<input data-f="due" data-id="${x.id}" value="${esc(x.due)}" placeholder="未定"></label></div></li>` : `<li>${T}</li>`; }).join('')}</ul>`).join('') +
+    KEYS.map((k, i) => `<h2>${L[i]}<button class="quiet" data-add="${k}">追加</button></h2>${s[k].length ? '' : '<p class="none">見つかりませんでした</p>'}<ul>${s[k].map(x => { const T = `<div class="txt" contenteditable="plaintext-only" role="textbox" aria-label="${L[i]}" data-k="${k}" data-id="${esc(x.id)}">${esc(x.text)}</div>${at(x.at) || '<span></span>'}`; return k === 'todos' ? `<li class="todo${x.done ? ' done' : ''}"><input type="checkbox" aria-label="済んだ" data-c="${esc(x.id)}" ${x.done ? 'checked' : ''}>${T}<div class="sub"><label>担当<input data-f="who" data-id="${esc(x.id)}" value="${esc(x.who)}" placeholder="未定"></label><label>期限<input data-f="due" data-id="${esc(x.id)}" value="${esc(x.due)}" placeholder="未定"></label></div></li>` : `<li>${T}</li>`; }).join('')}</ul>`).join('') +
     (n.memos.length ? `<h2>メモ</h2><ul>${n.memos.map(m => `<li><div class="txt">${esc(m.text)}</div>${at(m.t)}</li>`).join('')}</ul>` : '') +
     '<p class="none" style="margin-top:24px">実際の発言から選んでいます。文を直すと保存され、空にすると消えます。</p>';
 }
@@ -231,7 +241,7 @@ $('sum').onclick = e => { const d = e.target.dataset, n = open; if (d.t) play(+d
   if (d.w) { tab = 'all'; tabs(); const g = n.segs.find(s => s.text.includes(d.w)); all(d.w); if (g) $('all').querySelector(`[data-i="${g.id}"]`)?.scrollIntoView({ block: 'center' }); } };
 
 const row = (n, g, i, w) => { const p = n.segs[i - 1], who = g.sp != null && (!p || p.sp !== g.sp); const text = w ? esc(g.text).split(esc(w)).join(`<mark>${esc(w)}</mark>`) : esc(g.text);
-  return `<div class="row${g.id === on ? ' on' : ''}" data-i="${esc(g.id)}">${who ? `<button class="who" data-who="${g.sp}"><i style="background:${HUE[g.sp % 8]}"></i>${esc(n.names[g.sp])}</button>` : ''}${editing === g.id ? `<textarea aria-label="発言を直す">${esc(g.text)}</textarea><div class="acts" style="padding:0"><button data-a="save">保存</button><button data-a="cancel">やめる</button></div>` : `<div class="say${g.star ? ' star' : ''}" role="button" tabindex="0"><time>${clock(g.a)}</time><span>${text}</span></div>${g.id === on ? `<div class="acts"><button data-a="edit">直す</button><button data-a="star">${g.star ? '重要を外す' : '重要にする'}</button><button data-a="todo">ToDoに追加</button>${g.sp != null ? '<button data-a="who">話者を変える</button>' : ''}</div>` : ''}`}</div>`; };
+  return `<div class="row${g.id === on ? ' on' : ''}" data-i="${esc(g.id)}">${who ? `<button class="who" data-who="${g.sp}"><i style="background:${HUE[g.sp % 8]}"></i>${esc(n.names[g.sp])}</button>` : ''}${editing === g.id ? `<textarea aria-label="発言を直す">${esc(g.text)}</textarea><div class="acts" style="padding:0"><button data-a="save">保存</button><button data-a="cancel">やめる</button></div>` : `<div class="say${g.star ? ' star' : ''}" role="button" tabindex="0"><time>${clock(g.a)}</time><span>${text}</span></div>${g.id === on ? `<div class="acts"><button data-a="edit">直す</button><button data-a="star">${g.star ? '重要を外す' : '重要にする'}</button>${n.state === 'done' ? '<button data-a="todo">ToDoに追加</button>' : ''}${g.sp != null ? '<button data-a="who">話者を変える</button>' : ''}</div>` : ''}`}</div>`; };
 function all(w) { const n = open; if (editing) return; $('all').innerHTML = n.segs.map((g, i) => row(n, g, i, w)).join('') || `<p class="none" style="margin-top:20px">${n.state === 'done' ? '声が見つかりませんでした。' : '文字になった発言から順に表示します。'}</p>`; }
 function paint(id) { const n = open, i = n.segs.findIndex(s => s.id === id), el = i >= 0 && $('all').querySelector(`[data-i="${CSS.escape(id)}"]`); if (el) el.outerHTML = row(n, n.segs[i], i); }
 function select(id) { if (on === id || editing) return; const o = on; on = id; if (o) paint(o); if (id) paint(id); }
@@ -243,7 +253,7 @@ $('all').onclick = e => {
   if (a === 'edit') { $('au').pause(); editing = g.id; paint(g.id); const t = $('all').querySelector('textarea'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); }
   if (a === 'cancel') { editing = null; paint(g.id); }
   if (a === 'save') { const v = $('all').querySelector('textarea').value.trim(), old = g.text; editing = null; if (v && v !== old) { g.text = v; g.edited = true; if (!n.mine) { rebuild(n); sum(); } save(n); const d = Minutes.learn(old, v); if (d && !set.dict.some(x => x.from === d.from)) toast(`いつも「${d.from}」を「${d.to}」に直しますか`, '覚える', () => { set.dict.push(d); saveSet(); let c = 0; for (const s of n.segs) if (!s.edited) { const t = Minutes.applyWords(s.text, [d]); if (t !== s.text) { s.text = t; c++; } } if (!n.mine) rebuild(n); save(n); if (open === n) draw(); toast(c ? `ほかの${c}か所も直しました` : '覚えました'); }); } paint(g.id); }
-  if (a === 'star') { g.star = !g.star; if (!g.star) n.stars = n.stars.filter(t => t < g.a || t > g.b + 6); if (!n.mine) { rebuild(n); sum(); } save(n); paint(g.id); }
+  if (a === 'star') { if (g.star) n.stars = n.stars.filter(t => starred(n, t) !== g); else n.stars.push(g.a); g.star = !g.star; if (!n.mine) { rebuild(n); sum(); } save(n); paint(g.id); }
   if (a === 'todo') { n.sum ??= Minutes.build(n); n.sum.todos.push({ id: Math.random().toString(36).slice(2, 9), text: Minutes.clean(g.text), at: g.a, who: '', due: Minutes.due(g.text), done: false }); own(n); sum(); toast('ToDoに追加しました'); }
   if (a === 'who') dialog(`<h2>この発言の話者</h2><div class="opts">${Object.entries(n.names).map(([k, v]) => `<button data-s="${k}">${esc(v)}</button>`).join('')}<button data-s="new">新しい話者</button></div>`, (d, close) => d.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { let k = b.dataset.s; if (k === 'new') { k = Object.keys(n.names).length; n.names[k] = '話者' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[k % 26]; } g.sp = +k; if (!n.mine) rebuild(n); save(n); close(); draw(); }));
 };
@@ -282,6 +292,7 @@ async function out(name, blob) {
   const cap = self.claude?.use ? await Promise.race([claude.use('downloads'), new Promise(r => setTimeout(r, 4000, null))]).catch(() => null) : null;
   if (cap) { try { await cap.save({ filename: name, data: blob }); toast('保存しました'); } catch (e) { if (e?.code !== 'declined') toast('ここでは保存できません。コピーをお使いください', null, null, 5000); } return; }
   if (self.claude) return toast('ここでは保存できません。コピーをお使いください', null, null, 5000);
+  if (navigator.standalone) { const f = new File([blob], name, { type: blob.type || 'application/octet-stream' }); if (navigator.canShare?.({ files: [f] })) try { await navigator.share({ files: [f] }); return; } catch (e) { if (e?.name === 'AbortError') return; } }     // iPhoneのホーム画面から開いたときは、保存先を選ぶ画面を出す
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); toast('保存しました');
 }
 $('share').onclick = () => { const n = open; dialog('<h2>書き出す</h2><div class="opts"><button data-o="copy">まとめをコピー</button><button data-o="full">全文もコピー</button><button data-o="docx">Wordファイル</button><button data-o="txt">テキストファイル</button><button data-o="wav">音声</button></div><p>書き出したファイルやコピーの共有先は、ご自身で選んでください。</p>', (d, close) => d.querySelectorAll('[data-o]').forEach(b => b.onclick = async () => { const o = b.dataset.o; close();
@@ -297,28 +308,39 @@ $('share').onclick = () => { const n = open; dialog('<h2>書き出す</h2><div c
 $('more').onclick = () => { const n = open; dialog(`<h2>この議事録</h2><label for="kd">種類</label><select id="kd">${Object.keys(KIND).map(k => `<option${k === n.kind ? ' selected' : ''}>${k}</option>`).join('')}</select><label for="pc">話者を分け直す（人数が分かると正確になります）</label><select id="pc"><option value="">選んでください</option><option value="0">人数は自動</option>${[2, 3, 4, 5, 6, 7, 8].map(i => `<option value="${i}">${i}人</option>`).join('')}</select><div class="opts"><button id="re">まとめを作り直す</button><button id="rt">文字起こしをやり直す（${model() === 'light' ? '標準' : '高精度'}）</button><button id="da">音声だけ消す</button><button id="del" class="bad">議事録を消す</button><button data-x>閉じる</button></div>`, (d, close) => {
   const Q = s => d.querySelector(s), idle = () => { if (n.state !== 'done' || n.busy || live) { close(); toast('いまの処理が終わってからお試しください'); return false; } return true; };
   Q('#kd').onchange = e => { n.kind = set.kind = e.target.value; save(n); saveSet(); sum(); };
-  Q('#pc').onchange = e => { if (e.target.value === '' || !idle()) return; const v = +e.target.value; close(); n.want = v; n.busy = true; status(); pump(); };
+  Q('#pc').onchange = e => { if (e.target.value === '' || !idle()) return; const v = +e.target.value; close(); if (!n.chunks) return toast('音声が無いため、話者を分け直せません'); n.want = v; n.busy = true; status(); pump(); };
   Q('#re').onclick = async () => { if (!idle()) return; close(); if (n.mine && !await ask('まとめを作り直しますか', '手で直した内容は消えます。', '作り直す')) return; rebuild(n); save(n); draw(); toast('作り直しました'); };
   Q('#rt').onclick = async () => { if (!idle()) return; close(); if (!(await part(n, 0, 1)).length) return toast('この議事録には音声がありません'); if (!await ask('文字起こしをやり直しますか', '全文とまとめに加えた修正は消えます。', 'やり直す')) return; n.segs = []; n.sum = null; n.names = {}; n.state = 'todo'; n.mine = false; on = editing = null; await save(n); draw(); if (ready) { drop(); } pump(); };
-  Q('#da').onclick = async () => { if (!idle()) return; close(); if (!await ask('音声を消しますか', '文字起こしとまとめは残ります。音声は元に戻せません。', '音声を消す', true)) return; await tx('audio', 'readwrite', s => s.delete(range(n.id))); au.pause(); au.removeAttribute('src'); pb = null; toast('音声を消しました'); };
-  Q('#del').onclick = async () => { if (n.busy || cur === n) { close(); return toast('いまの処理が終わってからお試しください'); } close(); if (!await ask('この議事録を消しますか', '音声も一緒に消え、元に戻せません。', '消す', true)) return; await tx('audio', 'readwrite', s => s.delete(range(n.id))); await tx('notes', 'readwrite', s => s.delete(n.id)); notes = notes.filter(x => x !== n); location.hash = 'list'; toast('消しました'); };
+  Q('#da').onclick = async () => { if (!idle()) return; close(); if (!await ask('音声を消しますか', '文字起こしとまとめは残ります。音声は元に戻せません。', '音声を消す', true)) return; await tx('audio', 'readwrite', s => s.delete(range(n.id))); n.chunks = 0; delete n.want; save(n); au.pause(); au.removeAttribute('src'); pb = null; toast('音声を消しました'); };
+  Q('#del').onclick = async () => { if (n.busy || (cur === n && !failMsg)) { close(); return toast('いまの処理が終わってからお試しください'); } close(); if (!await ask('この議事録を消しますか', '音声も一緒に消え、元に戻せません。', '消す', true)) return; await tx('audio', 'readwrite', s => s.delete(range(n.id))); await tx('notes', 'readwrite', s => s.delete(n.id)); notes = notes.filter(x => x !== n); if (cur === n) { cur = null; failMsg = ''; drop(); pump(); } location.hash = 'list'; toast('消しました'); };
 }); };
+// 控えの中身を確かめ、使える項目だけを取り込む
+function restore(n) {
+  const num = v => Number.isFinite(+v) && v != null ? +v : null, str = v => String(v ?? ''), arr = v => Array.isArray(v) ? v : [], rid = () => Math.random().toString(36).slice(2, 9);
+  const item = x => ({ id: rid(), text: str(x?.text), at: num(x?.at), who: str(x?.who), due: str(x?.due), done: !!x?.done, star: !!x?.star });
+  const m = { ...blank(num(n.at) || Date.now(), str(n.title) || '議事録'), id: str(n.id), named: !!n.named, sec: num(n.sec) || 0, state: 'done', mine: !!n.mine, kind: KIND[n.kind] ? n.kind : '会議', names: {}, stars: arr(n.stars).map(num).filter(x => x != null), memos: arr(n.memos).map(x => ({ t: num(x?.t), text: str(x?.text) })) };
+  for (const [k, v] of Object.entries(n.names || {})) if (/^\d+$/.test(k)) m.names[k] = str(v);
+  m.segs = n.segs.map(s => ({ id: str(s?.id) || rid(), a: num(s?.a) || 0, b: num(s?.b) || 0, text: str(s?.text), raw: str(s?.raw ?? s?.text), sp: num(s?.sp), star: !!s?.star, edited: !!s?.edited, toks: arr(s?.toks).filter(k => Array.isArray(k)).map(k => [str(k[0]), num(k[1]) || 0]) }));
+  for (const s of m.segs) if (s.sp != null) m.names[s.sp] ??= '話者' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[s.sp % 26];
+  if (n.sum) m.sum = { flow: arr(n.sum.flow).map(x => ({ at: num(x?.at) || 0, words: arr(x?.words).map(str), text: str(x?.text) })), words: arr(n.sum.words).map(str), ...Object.fromEntries(KEYS.map(k => [k, arr(n.sum[k]).map(item)])) }; else rebuild(m);
+  return m;
+}
 async function settings() {
   const hi = await fetch('models/manifest.json').then(r => r.json()).then(j => !!j.accurate).catch(() => true);
   const e = await navigator.storage?.estimate?.().catch(() => null);
-  dialog(`<h2>設定</h2><h3>文字起こしの精度</h3><label class="ck"><input type="radio" name="m" value="light" ${model() === 'light' ? 'checked' : ''}><span><b>標準</b>（160MB）<br>スマホ向け。速くて軽い</span></label><label class="ck" ${hi ? '' : 'hidden'}><input type="radio" name="m" value="accurate" ${model() === 'accurate' ? 'checked' : ''}><span><b>高精度</b>（480MB）<br>パソコン向け。誤りが減る。iPhoneではメモリ不足で動かないことがあります</span></label>
+  dialog(`<h2>設定</h2><h3>文字起こしの精度</h3><label class="ck"><input type="radio" name="m" value="light" ${model() === 'light' ? 'checked' : ''}><span><b>標準</b>（約200MB）<br>スマホ向け。速くて軽い</span></label><label class="ck" ${hi ? '' : 'hidden'}><input type="radio" name="m" value="accurate" ${model() === 'accurate' ? 'checked' : ''}><span><b>高精度</b>（約520MB）<br>パソコン向け。誤りが減る。iPhoneではメモリ不足で動かないことがあります</span></label>
   <h3>話者</h3><label class="ck"><input id="sp" type="checkbox" ${set.split ? 'checked' : ''}><span>終わったら自動で話者を分ける</span></label>
   <h3>言葉の登録</h3><p>人名や専門用語の間違いを、いつも自動で直します。</p><div id="dc"></div><button id="da" class="quiet">言葉を追加</button>
   <h3>控えと移行</h3><p>文字とまとめをファイルに保存します（音声は含みません）。</p><div class="opts"><button id="bk">控えを保存</button><button id="rs">控えから戻す</button><input id="rf" type="file" accept=".json,application/json" hidden><button data-x class="main">閉じる</button></div><p>${e?.usage ? `使用中の容量 約${Math.round(e.usage / 1e6)}MB。` : ''}データはこのブラウザの中だけにあります。閲覧データを消すと議事録も消えるため、控えを残してください。</p>`, (d, close) => {
     const Q = s => d.querySelector(s), dc = () => { Q('#dc').innerHTML = set.dict.map((x, i) => `<div class="dict"><input data-i="${i}" data-f="from" value="${esc(x.from)}" placeholder="間違い" aria-label="間違い"><span>→</span><input data-i="${i}" data-f="to" value="${esc(x.to)}" placeholder="正しい" aria-label="正しい"><button data-r="${i}">消す</button></div>`).join(''); };
     dc(); Q('#dc').oninput = e => { const t = e.target.dataset; set.dict[t.i][t.f] = e.target.value.trim(); saveSet(); }; Q('#dc').onclick = e => { if (e.target.dataset.r) { set.dict.splice(+e.target.dataset.r, 1); saveSet(); dc(); } };
     Q('#da').onclick = () => { set.dict.push({ from: '', to: '' }); dc(); [...d.querySelectorAll('[data-f=from]')].pop().focus(); };
-    d.querySelectorAll('[name=m]').forEach(r => r.onchange = () => { set.model = r.value; saveSet(); failMsg = ''; if (live || cur) toast('次の文字起こしから切り替わります'); else drop(); status(); });
-    d.addEventListener('close', () => { set.dict = set.dict.filter(x => x.from && x.to); saveSet(); }, { once: true });
+    d.querySelectorAll('[name=m]').forEach(r => r.onchange = () => { set.model = r.value; saveSet(); if (!failMsg && (live || pumping)) toast('次の文字起こしから切り替わります'); else { failMsg = ''; drop(); cur = null; pump(); } status(); });
+    const tidy = () => { if (d.open) return; d.removeEventListener('close', tidy); set.dict = set.dict.filter(x => x.from && x.to); saveSet(); }; d.addEventListener('close', tidy);
     Q('#sp').onchange = e => { set.split = e.target.checked; saveSet(); };
     Q('#bk').onclick = () => { close(); const t = new Date(); out(`議事録の控え ${t.getFullYear()}-${t.getMonth() + 1}-${t.getDate()}.json`, new Blob([JSON.stringify({ app: 'gijiroku', v: 1, notes: notes.filter(n => n.state === 'done').map(({ busy, want, ...n }) => n), dict: set.dict })], { type: 'application/json' })); };
     Q('#rs').onclick = () => Q('#rf').click();
-    Q('#rf').onchange = async e => { try { const j = JSON.parse(await e.target.files[0].text()); if (j.app !== 'gijiroku' || !Array.isArray(j.notes)) throw 0; let c = 0; for (const n of j.notes) if (n?.id && Array.isArray(n.segs) && !notes.some(x => x.id === n.id)) { const m = { ...blank(+n.at || Date.now(), String(n.title)), ...n, state: 'done' }; await save(m); notes.push(m); c++; } for (const x of j.dict || []) if (x.from && x.to && !set.dict.some(y => y.from === x.from)) set.dict.push({ from: String(x.from), to: String(x.to) }); saveSet(); close(); list(); toast(`${c}件を戻しました`); } catch { toast('このファイルは控えとして読めませんでした'); } };
+    Q('#rf').onchange = async e => { try { const j = JSON.parse(await e.target.files[0].text()); if (j.app !== 'gijiroku' || !Array.isArray(j.notes)) throw 0; let c = 0; for (const n of j.notes) if (n?.id && Array.isArray(n.segs) && !notes.some(x => x.id === n.id)) { const m = restore(n); await save(m); notes.push(m); c++; } for (const x of j.dict || []) if (x.from && x.to && !set.dict.some(y => y.from === x.from)) set.dict.push({ from: String(x.from), to: String(x.to) }); saveSet(); close(); list(); toast(`${c}件を戻しました`); } catch { toast('このファイルは控えとして読めませんでした'); } };
   });
 }
 $('openSet').onclick = settings;
@@ -327,13 +349,14 @@ $('howto').onclick = () => dialog(`<h2>使い方</h2><h3>録音</h3><p>スマホ
 /* ---- 画面の切り替えと起動 ---- */
 function route() {
   if (live) return show('rec');
-  const n = notes.find(x => x.id === location.hash.slice(1)); if (open !== n) { au.pause(); $('pt').textContent = '0:00'; $('seek').value = 0; on = editing = null; } 
+  const n = notes.find(x => x.id === location.hash.slice(1)); if (open !== n) { au.pause(); au.removeAttribute('src'); pb = null; $('pt').textContent = '0:00'; $('seek').value = 0; on = editing = null; } 
   open = n || null; if (n) { tab = 'sum'; if (n.state === 'todo') tab = 'all'; $('seek').max = n.sec; show('note'); draw(); scrollTo(0, 0); } else { show('home'); list(); status(); }
 }
 addEventListener('hashchange', route); addEventListener('beforeunload', e => { if (live || importing) e.preventDefault(); });
 (async () => {
   try {
     if (navigator.locks) owner = await new Promise(ok => { navigator.locks.request('gijiroku', { ifAvailable: true }, l => { ok(!!l); if (l) return new Promise(() => {}); }).catch(() => ok(true)); });
+    if (!owner) navigator.locks.request('gijiroku', () => location.reload()).catch(() => {});       // もう一方が閉じたら引き継ぐ
     notes = await tx('notes', 'readonly', s => s.getAll()); Object.assign(set, await tx('set', 'readonly', s => s.get('main')));
     if (owner) for (const n of notes) { delete n.busy; if (n.state === 'recording') { const ks = await tx('audio', 'readonly', s => s.getAllKeys(range(n.id))); n.chunks = ks.length ? ks[ks.length - 1][1] + 1 : 0; n.sec = n.chunks * 2; if (n.chunks) { n.state = 'todo'; rest++; await save(n); } else { await tx('notes', 'readwrite', s => s.delete(n.id)); n.gone = 1; } } }
     notes = notes.filter(n => !n.gone);

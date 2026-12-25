@@ -28,7 +28,7 @@ function keywords(sents, n = 8) {
 function due(t) { let best = ''; for (const m of t.matchAll(DUE)) if (m[1] && m[1].length > best.length) best = m[1]; return best.replace(/^の|の$/g, ''); }
 function owner(t, sp, names) {
   const m = t.match(/([\u4e00-\u9fff々\u30a0-\u30ffA-Za-z]{1,8})(?:さん|くん|様|部長|課長|先生)(?=[、,\s]|が|に|は|の(?:方|ほう)|お願い)/);
-  if (m) return m[0];
+  if (m) return m[0].replace(/^(?:今日|本日|明日|明後日|今週|来週|再来週|今月|来月|月末|今回|次回|担当)(?=.{2})/, '');
   return WILL.test(t) && !ASK.test(t) && names[sp] ? names[sp] : '';
 }
 
@@ -39,7 +39,7 @@ function build(note) {
     if (s.t.length < 6) continue;
     const q = /[?？]$|(?:でしょうか|ますか|ですか)。?$/.test(s.t);
     if (OPEN.test(s.t) || NEG.test(s.t)) open.push(pick(s));
-    else if ((ASK.test(s.t) && s.t.length > 9 && !/^(?:よろしく|どうぞ)/.test(s.t) && !/^.{0,6}よろしくお願い/.test(s.t)) || (!q && (WILL.test(s.t) || (due(s.t) && /までに.*(?:ます|る)(?:ね)?。?$/.test(s.t))))) todos.push(pick(s, { who: owner(s.t, s.sp, names), due: due(s.t), done: false }));
+    else if ((ASK.test(s.t) && s.t.length > 9 && !/^(?:よろしく|どうぞ)/.test(s.t) && !/(?:ご注意|ご了承|ご覧|ご安心|気をつけて|お待ち|お聞き)(?:ください|下さい)/.test(s.t) && !/^.{0,6}よろしくお願い/.test(s.t)) || (!q && (WILL.test(s.t) || (due(s.t) && /までに.*(?:ます|る)(?:ね)?。?$/.test(s.t))))) todos.push(pick(s, { who: owner(s.t, s.sp, names), due: due(s.t), done: false }));
     else if (DEC.test(s.t) && !q) decisions.push(pick(s));
   }
   // 要点: 話題語を多く含み、ほかの発言ともつながりの強い文を、重複を避けて選ぶ
@@ -102,18 +102,20 @@ function merge(voices, count) {
   const big = voices.map((x, i) => i).filter(i => voices[i].v && voices[i].d >= 2.5), base = big.length ? big : voices.map((x, i) => i).filter(i => voices[i].v);
   const G = base.map(i => ({ ids: [i], sum: voices[i].v.map(a => a * Math.min(voices[i].d, 20)) })), unit = g => { const n = Math.hypot(...g.sum); return g.sum.map(a => a / n); };
   for (const g of G) g.u = unit(g);
+  const sim = G.map(g => new Map(G.map(h => [h, g === h ? -2 : dot(g.u, h.u)]))), S = new Map(G.map((g, i) => [g, sim[i]]));
   while (G.length > 1) {
-    let best = -1, a = 0, b = 0;
-    for (let i = 0; i < G.length; i++) for (let j = i + 1; j < G.length; j++) { const s = dot(G[i].u, G[j].u); if (s > best) { best = s; a = i; b = j; } }
+    let best = -2, a = 0, b = 0;
+    for (let i = 0; i < G.length; i++) { const row = S.get(G[i]); for (let j = i + 1; j < G.length; j++) { const s = row.get(G[j]); if (s > best) { best = s; a = i; b = j; } } }
     if (count ? G.length <= count : best < NEAR) break;
-    G[a].ids.push(...G[b].ids); G[a].sum = G[a].sum.map((x, k) => x + G[b].sum[k]); G[a].u = unit(G[a]); G.splice(b, 1);
+    G[a].ids.push(...G[b].ids); G[a].sum = G[a].sum.map((x, k) => x + G[b].sum[k]); G[a].u = unit(G[a]); G.splice(b, 1); for (const g of G) if (g !== G[a]) { const s = dot(g.u, G[a].u); S.get(g).set(G[a], s); S.get(G[a]).set(g, s); }
   }
   const out = voices.map(() => null); G.forEach((g, k) => { for (const i of g.ids) out[i] = k; });
   voices.forEach((x, i) => { if (out[i] == null && x.v && G.length) out[i] = G.reduce((a, g, k) => dot(g.u, x.v) > dot(G[a].u, x.v) ? k : a, 0); });
   return out;
 }
 
-const applyWords = (t, dict) => dict.reduce((s, d) => d.from && d.from !== d.to ? s.split(d.from).join(d.to) : s, t);
+// 正しい形がすでに入っている箇所は、二重に直さない（「機械」→「機械学習」など）
+const applyWords = (t, dict) => dict.reduce((s, d) => { if (!d.from || d.from === d.to) return s; const fix = x => x.split(d.from).join(d.to); return d.to.includes(d.from) ? s.split(d.to).map(fix).join(d.to) : fix(s); }, t);
 // 直した部分だけを取り出す（「機会」→「機械」など）。広すぎる変更は覚えない
 function learn(a, b) {
   let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++;

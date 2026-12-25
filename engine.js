@@ -2,12 +2,15 @@
 // 通信するのは、同じ場所に置かれたモデルファイルの取得だけ。
 'use strict';
 importScripts('vendor/sherpa.js', 'vendor/asr.js', 'vendor/vad.js', 'vendor/speaker-diarization.js');
-const SR = 16000, CACHE = 'gijiroku-models-1';
+const SR = 16000, CACHE = 'gijiroku-models-2', WASM = '2.0.4-1', ORT = '1.22.0';
 let M, vad, rec, model, fed = 0, queue = Promise.resolve();
 
-async function get(url, onBytes) {
-  let store = null;
-  try { store = await caches.open(CACHE); const hit = await store.match(url); if (hit) { const b = new Uint8Array(await hit.arrayBuffer()); onBytes(b.length); return b; } } catch { store = null; }
+// ver が同じ間は保存済みのものを使う。ver が null なら毎回新しいものを確かめ、つながらないときだけ保存済みを使う
+async function get(url, onBytes, ver = null) {
+  let store = null; const key = url + '?v=' + (ver ?? 0);
+  try { store = await caches.open(CACHE); } catch { /* 保存できない環境 */ }
+  if (ver == null) { try { const r = await fetch(url, { cache: 'no-cache' }); if (r.ok) { const b = new Uint8Array(await r.arrayBuffer()); await store?.put(key, new Response(b)).catch(() => {}); return b; } } catch { /* 下で保存済みを使う */ } }
+  try { const hit = await store?.match(key); if (hit) { const b = new Uint8Array(await hit.arrayBuffer()); onBytes(b.length); return b; } } catch { /* 取り直す */ }
   for (let tries = 0; ; tries++) {
     let got = 0;
     try {
@@ -16,7 +19,7 @@ async function get(url, onBytes) {
       const parts = [], rd = r.body.getReader();
       for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; onBytes(value.length); }
       const b = new Uint8Array(got); let o = 0; for (const p of parts) { b.set(p, o); o += p.length; }
-      if (store) try { await store.put(url, new Response(b)); } catch { /* 保存できなくても続行 */ }
+      if (store) try { await store.put(key, new Response(b)); } catch { /* 保存できなくても続行 */ }
       return b;
     } catch (e) { onBytes(-got); if (tries >= 3) throw e; await new Promise(r => setTimeout(r, 1000 * 2 ** tries)); }
   }
@@ -24,6 +27,23 @@ async function get(url, onBytes) {
 
 // 配布時に縮めたファイルを元に戻す
 const unzip = async (name, b) => name.endsWith('.gz.bin') ? new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()) : b;
+
+// 壊れて保存されていたら、一度だけ取り直す
+async function piece([path, size, zipped], tick) {
+  for (let again = false; ; again = true) {
+    let seen = 0; const raw = await get('models/' + path, n => { seen += n; tick(n); }, zipped);
+    const b = await unzip(path, raw).catch(() => null);
+    if (b?.length === size) return b;
+    await caches.open(CACHE).then(c => c.delete('models/' + path + '?v=' + zipped)).catch(() => {}); tick(-seen);
+    if (again) throw new Error('fetch: ' + path);
+  }
+}
+// 話者分けのデータも先に受け取っておき、準備が済めば通信なしで最後まで動くようにする
+async function ahead() {
+  const man = JSON.parse(new TextDecoder().decode(await get('models/manifest.json', () => {})));
+  for (const ps of Object.values(man.speaker)) for (const p of ps) await get('models/' + p[0], () => {}, p[2]);
+  await get('vendor/ort.wasm', () => {}, ORT);
+}
 
 async function fetchModel(names) {
   const man = JSON.parse(new TextDecoder().decode(await get('models/manifest.json', () => {})));
@@ -37,7 +57,7 @@ async function fetchModel(names) {
     let size = 0; for (const p of parts) { at.push(size); size += p[1]; }
     M.FS.ftruncate(st.fd, size);
     let next = 0;
-    const lane = async () => { while (next < parts.length) { const i = next++, b = await unzip(parts[i][0], await get('models/' + parts[i][0], tick)); if (b.length !== parts[i][1]) throw new Error('モデルの一部が壊れています: ' + parts[i][0]); M.FS.write(st, b, 0, b.length, at[i]); } };
+    const lane = async () => { while (next < parts.length) { const i = next++, b = await piece(parts[i], tick); M.FS.write(st, b, 0, b.length, at[i]); } };
     await Promise.all([lane(), lane(), lane()]);
     M.FS.close(st);
   }
@@ -47,7 +67,7 @@ const drop = (...f) => f.forEach(x => { try { M.FS.unlink('/' + x); } catch { /*
 
 async function boot() {
   if (M) return;
-  const wasmBinary = await get('vendor/sherpa.wasm', () => {});
+  const wasmBinary = await get('vendor/sherpa.wasm', () => {}, WASM);
   M = { wasmBinary, print: () => {}, printErr: s => console.log('engine:', s) };
   await Module(M);
 }
@@ -109,7 +129,7 @@ async function diarize(i16) {
   if (!sd) {
     await boot(); await fetchModel(['speaker']);
     importScripts('voice.js', 'vendor/ort.js');
-    ort.env.wasm.numThreads = 1; ort.env.wasm.wasmBinary = await get('vendor/ort.wasm', () => {}); ort.env.wasm.wasmPaths = { mjs: new URL('vendor/ort-loader.js', location.href).href };
+    ort.env.wasm.numThreads = 1; ort.env.wasm.wasmBinary = await get('vendor/ort.wasm', () => {}, ORT); ort.env.wasm.wasmPaths = { mjs: new URL('vendor/ort-loader.js', location.href).href };
     await Voice.load(ort, M.FS.readFile('/spk.onnx'));
     sd = createOfflineSpeakerDiarization(M, { segmentation: { pyannote: { model: '/seg.onnx', windowShiftRatio: .25 }, numThreads: 1, debug: 0, provider: 'cpu' }, embedding: { model: '/spk.onnx', numThreads: 1, debug: 0, provider: 'cpu' }, clustering: { numClusters: -1, threshold: .6 }, minDurationOn: .3, minDurationOff: .5 });
     drop('seg.onnx', 'spk.onnx');
@@ -129,7 +149,7 @@ async function sample(x, turns, s) {
 }
 
 const jobs = {
-  load: m => loadAsr(m.model).then(() => postMessage({ type: 'ready', heap: M.HEAPU8.length })),
+  load: m => loadAsr(m.model).then(() => postMessage({ type: 'ready', heap: M.HEAPU8.length })).then(() => { ahead().catch(() => {}); }),
   reset: m => { vad.reset(); hist = new Float32Array(0); histAt = fed = 0; base = m.offset || 0; },
   pcm: m => feed(m.pcm),
   flush: () => { vad.flush(); drain(); postMessage({ type: 'done' }); },

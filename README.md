@@ -29,7 +29,16 @@ python3 -m http.server 8000
 | `export.js` | Word、ZIP、WAVの作成 |
 | `models/` | モデル（分割して圧縮） |
 | `tools/build-vendor.py` | npmの `sherpa-onnx` 2.0.4 からブラウザ用の `vendor/` を作る |
+| `tools/stamp.py` | `sw.js` の版番号を更新する |
 | `tools/make-publish.sh` | ClaudeのArtifact用の版を作る |
+
+## 更新するとき
+
+ファイルを変えたら次を実行し、`sw.js` の版番号を更新してから公開します。忘れると、利用者の端末に古い版が残ります。モデルを差し替えるときは、同じファイル名でも `models/manifest.json` の大きさを直してください。
+
+```bash
+python3 tools/stamp.py
+```
 
 ## GitHub Pagesでの公開
 
