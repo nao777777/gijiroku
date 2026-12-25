@@ -1,0 +1,101 @@
+// 議事録のまとめを作る。生成AIは使わず、実際の発言だけを選び出すため、
+// 言っていない内容が混ざらない。すべての項目に元の発言の位置が付く。
+'use strict';
+(() => {
+const FILL = /(?:えーっと|えーと|えっと|えと|えー+|あのー+|うーん+と?|うーんと|んーと?|そのー+|まあー*)[、,\s]*/g;
+const clean = t => t.replace(FILL, '').replace(/^(?:はい|あの|その|まあ|じゃあ|では|で)[、,\s]+/, '').replace(/^[、。,\s]+/, '').trim();
+const DUE = /((?:本日|今日|明日|明後日|あさって|今週|来週|再来週|今月|来月|年内|年明け|月末|週明け|週末|午前|午後)?(?:中|末|の)?(?:\d{1,2}月)?(?:\d{1,2}日)?(?:[月火水木金土日]曜日?)?(?:の)?(?:午前|午後|朝|夕方|\d{1,2}時(?:半|\d{1,2}分)?)?(?:中|末|頃)?)(?:までに|まで|に(?=提出|送|連絡|報告|共有|提示|納品|実施|開催))/g;
+const ASK = /(?:お願い(?:します|いたします|できますか|したい)|して(?:ください|下さい|もらえますか|いただけますか|おいて|ほしい)|(?:ください|下さい)(?:ね|。|$)|頼みます)/;
+const WILL = /(?:(?:確認|対応|作成|準備|連絡|共有|送付|提出|調査|修正|報告|手配|調整|用意|整理|検討|登録|更新|依頼|発注|見積|予約|実施)(?:して)?(?:します|しておきます|いたします|する予定|しましょう)|送ります|やります|やっておきます|出します|作ります|まとめます|調べます|伝えます|聞いてみます|お送りします|進めます|(?:担当|宿題|タスク|アクション)(?:は|です|として))/;
+const DEC = /(?:決定|決まり(?:ました|です)|決めました|確定|承認|合意|採用(?:します|しました|で)|ことに(?:します|しました|なりました|しましょう)|(?:で|に)(?:行きましょう|いきましょう|行きます|いきます|しましょう|決め|します)(?:。|ね|$)|進めましょう|(?:で|を)進めます|とします(?:。|ね|$))/;
+const OPEN = /(?:持ち帰|保留|未定|未確定|ペンディング|(?:次回|後日|改めて|引き続き).{0,14}(?:検討|議論|確認|相談|決め)|検討(?:が必要|中|課題|し(?:ます|たい))|課題(?:は|が|です|として)|懸念|決まって(?:い)?(?:ない|ません)|わから(?:ない|ず)|確認が必要|要確認)/;
+const NEG = /(?:決まって(?:い)?(?:ない|ません)|決定(?:では|し(?:て(?:い)?)?(?:ない|ません))|未確定|確定(?:では|し(?:て(?:い)?)?(?:ない|ません)))/;
+const STOP = new Set('こと もの ため よう これ それ あれ どれ ここ そこ ところ ほう 感じ 今回 今日 本日 明日 皆さん 自分 我々 私 僕 場合 部分 一応 多分 本当 全部 最初 最後 今 前 後 中 上 下 方 人 時 年 月 日 回 件 点 的 性 次 何 誰 思 言 見 出 来 行 確認 お願い 必要 可能 問題 話 形 気 分 以上 以下 予定 十分 十分注意 注意 影響'.split(' '));
+
+function sentences(segs) {
+  const out = [];
+  segs.forEach((s, i) => { for (const t of s.text.match(/[^。！？!?]+[。！？!?]*/g) || []) { const c = clean(t); if (c.replace(/[、。！？!?\s]/g, '').length >= 4) out.push({ i, t: c, sp: s.sp, star: s.star }); } });
+  // 句点が無いまま長く続く発言は、そのまま一文として扱う
+  return out;
+}
+// 漢字・カタカナ・英数の連なりを、話題を表す語として数える
+const words = t => (t.match(/[\u4e00-\u9fff々]{2,8}|[\u30a0-\u30ff]{3,}|[A-Za-z][A-Za-z0-9.+-]{1,}/g) || []).filter(w => !STOP.has(w));
+
+function keywords(sents, n = 8) {
+  const f = new Map(); for (const s of sents) for (const w of new Set(words(s.t))) f.set(w, (f.get(w) || 0) + 1);
+  return [...f].filter(([, c]) => c > 1 || sents.length < 12).sort((a, b) => b[1] * Math.sqrt(b[0].length) - a[1] * Math.sqrt(a[0].length)).slice(0, n).map(x => x[0]);
+}
+function due(t) { let best = ''; for (const m of t.matchAll(DUE)) if (m[1] && m[1].length > best.length) best = m[1]; return best.replace(/^の|の$/g, ''); }
+function owner(t, sp, names) {
+  const m = t.match(/([\u4e00-\u9fff々\u30a0-\u30ffA-Za-z]{1,8})(?:さん|くん|様|部長|課長|先生)(?=[、,\s]|が|に|は|の(?:方|ほう)|お願い)/);
+  if (m) return m[0];
+  return WILL.test(t) && !ASK.test(t) && names[sp] ? names[sp] : '';
+}
+
+function build(note) {
+  const S = sentences(note.segs || []), names = note.names || {}, used = new Set(), pick = (s, x) => { used.add(s); return { id: Math.random().toString(36).slice(2, 9), text: s.t, at: note.segs[s.i].a, ...x }; };
+  const decisions = [], todos = [], open = [];
+  for (const s of S) {
+    if (s.t.length < 6) continue;
+    const q = /[?？]$|(?:でしょうか|ますか|ですか)。?$/.test(s.t);
+    if (OPEN.test(s.t) || NEG.test(s.t)) open.push(pick(s));
+    else if ((ASK.test(s.t) && s.t.length > 9 && !/^(?:よろしく|どうぞ)/.test(s.t) && !/^.{0,6}よろしくお願い/.test(s.t)) || (!q && (WILL.test(s.t) || (due(s.t) && /までに.*(?:ます|る)(?:ね)?。?$/.test(s.t))))) todos.push(pick(s, { who: owner(s.t, s.sp, names), due: due(s.t), done: false }));
+    else if (DEC.test(s.t) && !q) decisions.push(pick(s));
+  }
+  // 要点: 話題語を多く含み、ほかの発言ともつながりの強い文を、重複を避けて選ぶ
+  const df = new Map(), W = S.map(s => new Set(words(s.t)));
+  for (const w of W) for (const x of w) df.set(x, (df.get(x) || 0) + 1);
+  const score = S.map((s, i) => { let v = 0; for (const x of W[i]) v += Math.log(1 + df.get(x)); return (v / Math.sqrt(3 + s.t.length / 12)) * (s.star ? 3 : 1) * (/\d/.test(s.t) ? 1.15 : 1) * (s.t.length < 12 ? .4 : 1) + (s.star ? 5 : 0); });
+  const max = Math.max(3, Math.min(10, Math.round(S.length / 8))), got = [];
+  for (const i of S.map((_, i) => i).sort((a, b) => score[b] - score[a])) {
+    if (got.length >= max || score[i] <= 0) break;
+    if (used.has(S[i]) && !S[i].star) continue;
+    if (got.some(j => { let c = 0; for (const x of W[i]) if (W[j].has(x)) c++; return c / Math.max(1, Math.min(W[i].size, W[j].size)) > .7; })) continue;
+    got.push(i);
+  }
+  return { points: got.sort((a, b) => a - b).map(i => pick(S[i], { star: !!S[i].star })), decisions, todos, open, words: keywords(S) };
+}
+
+const JA = /[\u3040-\u30ff\u3400-\u9fff\uff00-\uffef、。]/;
+const tidy = t => { t = t.replace(/\s+/g, ' ').trim(); return t.replace(/ /g, (x, i) => JA.test(t[i - 1] || '') || JA.test(t[i + 1] || '') ? '' : ' '); };
+
+// 話者の切り替わりで発言を分け、それぞれに話者を付ける
+function assign(segs, turns) {
+  const order = new Map(), num = s => { if (!order.has(s)) order.set(s, order.size); return order.get(s); };
+  const who = t => { let best = null, d = 1.5; for (const u of turns) { const x = t < u.a ? u.a - t : t > u.b ? t - u.b : 0; if (x < d || (x === 0 && d === 0 && u.b - u.a < best.b - best.a)) { d = x; best = u; } } return best ? best.s : null; };
+  const out = [];
+  for (const g of segs) {
+    const mid = who((g.a + g.b) / 2);
+    if (g.edited || !g.toks?.length) { out.push({ ...g, sp: mid == null ? null : num(mid) }); continue; }
+    let runs = [];
+    for (const k of g.toks) { const s = who(k[1] + .05), l = runs[runs.length - 1]; if (l && (s == null || l.s === s)) l.k.push(k); else runs.push({ s, k: [k] }); }
+    const len = r => r.k.reduce((n, k) => n + k[0].trim().length, 0);
+    for (let i = 0; i < runs.length && runs.length > 1;) if (len(runs[i]) < 5) { const j = i ? i - 1 : 1; if (i) runs[j].k.push(...runs[i].k); else runs[j].k.unshift(...runs[i].k); runs.splice(i, 1); } else i++;
+    runs = runs.reduce((a, r) => { const l = a[a.length - 1]; if (l && l.s === r.s) l.k.push(...r.k); else a.push(r); return a; }, []);
+    // 切れ目を、近くの句読点や息継ぎに合わせる（単語の途中で分けない）
+    for (let i = 1; i < runs.length; i++) {
+      const A = runs[i - 1].k, B = runs[i].k, z = [...A, ...B], c = A.length; let to = c, best = -1;
+      for (let j = Math.max(1, c - 5); j <= Math.min(z.length - 1, c + 5); j++) { const gap = z[j][1] - z[j - 1][1], v = (/[。？?！!]\s*$/.test(z[j - 1][0]) ? 3 : /^\s/.test(z[j][0]) || /[、\s]$/.test(z[j - 1][0]) ? 1.5 : 0) + Math.min(2, gap * 2) - Math.abs(j - c) * .25; if (v > best) { best = v; to = j; } }
+      runs[i - 1].k = z.slice(0, to); runs[i].k = z.slice(to);
+    }
+    if (runs.length === 1) { const s = runs[0].s ?? mid; out.push({ ...g, sp: s == null ? null : num(s) }); continue; }
+    runs.forEach((r, i) => { const text = tidy(r.k.map(k => k[0]).join('')).replace(/^[、。」\s]+/, ''); if (text) out.push({ ...g, id: i ? g.id + '.' + i : g.id, a: i ? r.k[0][1] : g.a, b: i < runs.length - 1 ? runs[i + 1].k[0][1] : g.b, text, raw: text, toks: r.k, sp: r.s == null ? null : num(r.s) }); });
+  }
+  return { segs: out, count: order.size };
+}
+
+const applyWords = (t, dict) => dict.reduce((s, d) => d.from && d.from !== d.to ? s.split(d.from).join(d.to) : s, t);
+// 直した部分だけを取り出す（「機会」→「機械」など）。広すぎる変更は覚えない
+function learn(a, b) {
+  let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  let j = 0; while (j < a.length - i && j < b.length - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++;
+  const K = /[\u4e00-\u9fff々\u30a0-\u30ffA-Za-z0-9]/;
+  while (i > 0 && K.test(a[i - 1]) && a.length - i - j < 12) i--;
+  while (j > 0 && K.test(a[a.length - j]) && a.length - i - j < 12) j--;
+  if (a.length - i - j < 2) { if (j > 0 && !/[。、]/.test(a[a.length - j])) j--; else if (i > 0) i--; }
+  const from = a.slice(i, a.length - j), to = b.slice(i, b.length - j);
+  return from.length >= 2 && from.length <= 16 && to && to.length <= 20 && !/[。、]/.test(from + to) ? { from, to } : null;
+}
+const api = { build, assign, applyWords, learn, clean, due };
+if (typeof module === 'object') module.exports = api; else self.Minutes = api;
+})();

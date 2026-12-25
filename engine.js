@@ -1,0 +1,124 @@
+// 音声処理ワーカー。発話区間の検出・文字起こし・話者の区別を、すべてこの端末の中で行う。
+// 通信するのは、同じ場所に置かれたモデルファイルの取得だけ。
+'use strict';
+importScripts('vendor/sherpa.js', 'vendor/asr.js', 'vendor/vad.js', 'vendor/speaker-diarization.js');
+const SR = 16000, CACHE = 'gijiroku-models-1';
+let M, vad, rec, model, fed = 0, queue = Promise.resolve();
+
+async function get(url, onBytes) {
+  let store = null;
+  try { store = await caches.open(CACHE); const hit = await store.match(url); if (hit) { const b = new Uint8Array(await hit.arrayBuffer()); onBytes(b.length); return b; } } catch { store = null; }
+  for (let tries = 0; ; tries++) {
+    let got = 0;
+    try {
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(url + ' ' + r.status);
+      const parts = [], rd = r.body.getReader();
+      for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; onBytes(value.length); }
+      const b = new Uint8Array(got); let o = 0; for (const p of parts) { b.set(p, o); o += p.length; }
+      if (store) try { await store.put(url, new Response(b)); } catch { /* 保存できなくても続行 */ }
+      return b;
+    } catch (e) { onBytes(-got); if (tries >= 3) throw e; await new Promise(r => setTimeout(r, 1000 * 2 ** tries)); }
+  }
+}
+
+// 配布時に縮めたファイルを元に戻す
+const unzip = async (name, b) => name.endsWith('.gz.bin') ? new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()) : b;
+
+async function fetchModel(names) {
+  const man = JSON.parse(new TextDecoder().decode(await get('models/manifest.json', () => {})));
+  const files = names.flatMap(n => Object.entries(man[n]));
+  const total = files.reduce((a, [, ps]) => a + ps.reduce((x, p) => x + p[2], 0), 0);
+  let got = 0, last = 0;
+  const tick = n => { got += n; const t = Date.now(); if (t - last > 150 || n < 0) { last = t; postMessage({ type: 'progress', got, total }); } };
+  for (const [name, parts] of files) {
+    // 先に全体の大きさを確保し、届いた分から書き込む（二重にメモリを使わない）
+    const st = M.FS.open('/' + name, 'w'), at = [];
+    let size = 0; for (const p of parts) { at.push(size); size += p[1]; }
+    M.FS.ftruncate(st.fd, size);
+    let next = 0;
+    const lane = async () => { while (next < parts.length) { const i = next++, b = await unzip(parts[i][0], await get('models/' + parts[i][0], tick)); if (b.length !== parts[i][1]) throw new Error('モデルの一部が壊れています: ' + parts[i][0]); M.FS.write(st, b, 0, b.length, at[i]); } };
+    await Promise.all([lane(), lane(), lane()]);
+    M.FS.close(st);
+  }
+  postMessage({ type: 'progress', got: total, total });
+}
+const drop = (...f) => f.forEach(x => { try { M.FS.unlink('/' + x); } catch { /* なし */ } });
+
+async function boot() {
+  if (M) return;
+  const wasmBinary = await get('vendor/sherpa.wasm', () => {});
+  M = { wasmBinary, print: () => {}, printErr: s => console.log('engine:', s) };
+  await Module(M);
+}
+
+async function loadAsr(which) {
+  await boot();
+  if (model === which) return;
+  if (rec) { rec.free(); rec = null; }
+  await fetchModel(vad ? [which] : ['vad', which]);
+  postMessage({ type: 'preparing' });
+  const m = which === 'light'
+    ? { senseVoice: { model: '/model.int8.onnx', language: 'ja', useInverseTextNormalization: 1 } }
+    : { nemoCtc: { model: '/model.int8.onnx' } };
+  rec = new OfflineRecognizer({ featConfig: { sampleRate: SR, featureDim: 80 }, modelConfig: { ...m, tokens: '/tokens.txt', numThreads: 1, debug: 0, provider: 'cpu' }, decodingMethod: 'greedy_search' }, M);
+  if (!vad) vad = createVad(M, { sileroVad: { model: '/vad.onnx', threshold: .2, minSilenceDuration: .6, minSpeechDuration: .2, maxSpeechDuration: 18, windowSize: 512 }, tenVad: { model: '' }, sampleRate: SR, numThreads: 1, provider: 'cpu', debug: 0, bufferSizeInSeconds: 60 });
+  drop('model.int8.onnx', 'vad.onnx');
+  model = which;
+}
+
+const JA = /[\u3040-\u30ff\u3400-\u9fff\uff00-\uffef、。]/;
+// 日本語の文字の間に入る余分な空白を取り除く
+function tidy(t) {
+  t = t.replace(/<\|[^|]*\|>/g, '').replace(/\s+/g, ' ').trim();
+  return t.replace(/ /g, (s, i) => JA.test(t[i - 1] || '') || JA.test(t[i + 1] || '') ? '' : ' ');
+}
+// 無音や雑音から出やすい、意味のない出力を除く
+function junk(t, sec) {
+  const c = t.replace(/[\s、。.,!?！？]/g, '');
+  if (!c) return true;
+  if (sec < .6 && /^(う|あ|ん|え|お|the|i|yeah|okay|you)$/i.test(c)) return true;
+  return c.length >= 8 && new Set(c).size <= 2;
+}
+
+let hist = new Float32Array(0), histAt = 0, base = 0;       // 発話の頭切れを防ぐため、直前の音も渡す
+function decode(start, n) {
+  const pad = SR * .4 | 0, a = Math.max(histAt, start - pad), b = Math.min(histAt + hist.length, start + n + pad);
+  const x = hist.slice(a - histAt, b - histAt);
+  let peak = 0; for (const v of x) peak = Math.max(peak, Math.abs(v));
+  if (peak > .001 && peak < .5) { const g = Math.min(.6 / peak, 12); for (let i = 0; i < x.length; i++) x[i] *= g; }   // 遠い声を持ち上げる
+  const s = rec.createStream(); s.acceptWaveform(SR, x); rec.decode(s);
+  const r = rec.getResult(s); s.free();
+  const text = tidy(r.text || '');
+  if (junk(text, n / SR)) return;
+  const toks = (r.tokens || []).map((k, i) => [k.replace(/[▁]/g, ' ').replace(/<\|[^|]*\|>/g, ''), +(base + a / SR + (r.timestamps?.[i] || 0)).toFixed(2)]).filter(k => k[0]);
+  postMessage({ type: 'segment', seg: { a: +(base + start / SR).toFixed(2), b: +(base + (start + n) / SR).toFixed(2), text, toks } });
+}
+function drain() { while (!vad.isEmpty()) { const f = vad.front(); vad.pop(); decode(f.start, f.samples.length); } }
+
+function feed(i16) {
+  const x = new Float32Array(i16.length); for (let i = 0; i < x.length; i++) x[i] = i16[i] / 32768;
+  const keep = Math.max(0, hist.length - SR * 40), h = new Float32Array(hist.length - keep + x.length);
+  h.set(hist.subarray(keep)); h.set(x, hist.length - keep); hist = h; histAt += keep; fed += x.length;
+  for (let i = 0; i < x.length; i += 8000) { vad.acceptWaveform(x.subarray(i, i + 8000)); drain(); }
+  postMessage({ type: 'heard', sec: fed / SR, speaking: vad.isDetected() });
+}
+
+async function diarize(i16, count) {
+  await boot();
+  await fetchModel(['speaker']);
+  postMessage({ type: 'preparing' });
+  const x = new Float32Array(i16.length); for (let i = 0; i < x.length; i++) x[i] = i16[i] / 32768;
+  const sd = createOfflineSpeakerDiarization(M, { segmentation: { pyannote: { model: '/seg.onnx', windowShiftRatio: .25 }, numThreads: 1, debug: 0, provider: 'cpu' }, embedding: { model: '/spk.onnx', numThreads: 1, debug: 0, provider: 'cpu' }, clustering: { numClusters: count || -1, threshold: .6 }, minDurationOn: .3, minDurationOff: .5 });
+  const r = sd.process(x); sd.free(); drop('seg.onnx', 'spk.onnx');
+  postMessage({ type: 'speakers', turns: r.map(t => ({ a: t.start, b: t.end, s: t.speaker })), heap: M.HEAPU8.length });
+}
+
+const jobs = {
+  load: m => loadAsr(m.model).then(() => postMessage({ type: 'ready', heap: M.HEAPU8.length })),
+  reset: m => { vad.reset(); hist = new Float32Array(0); histAt = fed = 0; base = m.offset || 0; },
+  pcm: m => feed(m.pcm),
+  flush: () => { vad.flush(); drain(); postMessage({ type: 'done' }); },
+  diarize: m => diarize(m.pcm, m.count),
+};
+onmessage = ({ data }) => { queue = queue.then(() => jobs[data.type](data)).catch(e => postMessage({ type: 'error', on: data.type, message: String(e?.message || e) })); };

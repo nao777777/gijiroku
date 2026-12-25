@@ -1,0 +1,14 @@
+# 使用しているモデルとソフトウェア
+
+いずれも配布用に分割・圧縮しています。重みの内容は変えていません。
+
+| 名前 | 作者 | 出典 | ライセンス |
+|---|---|---|---|
+| SenseVoiceSmall（int8、`models/light`） | Alibaba Group / FunAudioLLM | https://github.com/FunAudioLLM/SenseVoice | FunASR Model Open Source License 1.1 |
+| parakeet-tdt_ctc-0.6b-ja（int8のCTC部分を1ファイルに統合、`models/accurate`） | NVIDIA | https://huggingface.co/nvidia/parakeet-tdt_ctc-0.6b-ja | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Silero VAD | Silero Team | https://github.com/snakers4/silero-vad | MIT |
+| pyannote segmentation 3.0（int8） | CNRS | https://huggingface.co/pyannote/segmentation-3.0 | MIT |
+| 3D-Speaker CAM++（zh_en common advanced） | Alibaba Group | https://github.com/modelscope/3D-Speaker | Apache 2.0 |
+| sherpa-onnx 2.0.4（WASM。`tools/build-vendor.py` でブラウザ用に改変） | k2-fsa / Xiaomi | https://github.com/k2-fsa/sherpa-onnx | Apache 2.0 |
+
+ONNX形式への変換は [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/releases) の配布物によります。ライセンス本文は `licenses/` にあります。

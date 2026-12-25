@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>手元の議事録</title>
+<meta name="claude:search" content="スマホやパソコンのブラウザで動く議事録アプリ。録音するか音声ファイルを選ぶと、文字起こし、話者の区別、要点・決定事項・ToDoのまとめまでを端末の中だけで行う。白地に緑の録音ボタンが付いた一覧画面、録音画面、議事録画面がある。ボイスレコーダー、文字起こしツール。">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src blob:; worker-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'">
+<meta name="theme-color" content="#00a86b">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon.svg"><link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="home" class="view">
+  <header class="top"><h1>手元の議事録</h1><button id="openSet" class="quiet">設定</button></header>
+  <div class="find"><input id="q" type="search" placeholder="言葉で探す" aria-label="議事録を検索" autocomplete="off"></div>
+  <div id="notice"></div>
+  <ul id="list"></ul>
+  <div class="dock">
+    <p id="dockMsg">録音もデータも、この端末から出ません</p>
+    <div><button id="imp" class="side">音声ファイル</button><button id="go" class="rec" aria-label="録音を始める"><i></i></button><button id="howto" class="side">使い方</button></div>
+    <b>録音を始める</b>
+  </div>
+  <input id="file" type="file" accept="audio/*,video/mp4,video/quicktime,video/webm,.m4a,.mp3,.wav,.aac,.ogg,.flac" hidden>
+</main>
+
+<main id="rec" class="view" hidden>
+  <div class="stage"><p id="recState">録音中</p><time id="clock">00:00</time><canvas id="wave" aria-hidden="true"></canvas></div>
+  <div id="live" class="live" aria-live="polite"></div>
+  <div class="memo"><input id="memo" placeholder="メモを書いて残す" aria-label="メモ" enterkeyhint="done" autocomplete="off"><button id="memoAdd">残す</button></div>
+  <div class="keys"><button id="star" class="side">重要</button><button id="stop" class="rec stop" aria-label="録音を終える"><i></i></button><button id="pause" class="side">一時停止</button></div>
+</main>
+
+<main id="note" class="view" hidden>
+  <header class="top"><button id="back" class="quiet">一覧へ</button><button id="more" class="quiet">その他</button></header>
+  <div class="head"><input id="title" aria-label="タイトル" autocomplete="off"><p id="meta"></p></div>
+  <div id="job" class="job" hidden role="status"><span></span><progress max="1"></progress><button class="quiet" hidden>もう一度試す</button></div>
+  <div class="tabs" role="tablist"><button id="tSum" role="tab">まとめ</button><button id="tAll" role="tab">全文</button></div>
+  <section id="sum"></section>
+  <section id="all" hidden></section>
+  <div class="bar"><div class="play"><button id="pp" aria-label="再生">再生</button><input id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="再生位置"><span id="pt">0:00</span><button id="rate" class="quiet" aria-label="再生速度">1倍</button></div><button id="share" class="main">書き出す</button></div>
+  <audio id="au" preload="metadata"></audio>
+</main>
+<dialog id="dlg"></dialog><div id="toast" role="status"></div>
+<script src="minutes.js"></script><script src="export.js"></script><script src="app.js"></script>
+</body>
+</html>

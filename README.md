@@ -1,1 +1,38 @@
-# gijiroku
+# 手元の議事録
+
+録音、文字起こし、話者の区別、まとめを、すべて端末のブラウザの中だけで行う議事録アプリです。無料で、APIキーもサーバー処理も使いません。
+
+## 動かし方
+
+静的ファイルだけなので、HTTPSで配れる場所にこのフォルダを置けば動きます（`publish/` と `tools/` は不要）。パソコンで試す場合は次を実行し、`http://localhost:8000` を開きます。
+
+```bash
+python3 -m http.server 8000
+```
+
+## 外に出さない仕組み
+
+- `index.html` のCSPと `sw.js` が、同じサイト以外への通信をすべて止めます。
+- 通信するのはアプリとモデルの受け取りだけです。音声や文字を送る処理はありません。
+- 録音、文字、まとめは、ブラウザ内のIndexedDBに保存します。
+- まとめは生成AIではなく、実際の発言から選び出す方式です。
+
+## 構成
+
+| ファイル | 役割 |
+|---|---|
+| `app.js` | 画面、保存、録音の進行 |
+| `engine.js` | 発話の検出、文字起こし、話者の区別（ワーカー） |
+| `minutes.js` | 要点、決定事項、ToDo、保留の抽出と、話者の割り当て |
+| `export.js` | Word、ZIP、WAVの作成 |
+| `models/` | モデル（分割して圧縮） |
+| `tools/build-vendor.py` | npmの `sherpa-onnx` 2.0.4 からブラウザ用の `vendor/` を作る |
+| `tools/make-publish.sh` | ClaudeのArtifact用の版を作る |
+
+## GitHub Pagesでの公開
+
+リポジトリの Settings → Pages で、Source を「Deploy from a branch」、Branch を `main` / `(root)` にします。
+
+## 使用モデル
+
+出典とライセンスは [NOTICE.md](NOTICE.md) を見てください。
