@@ -89,15 +89,15 @@ async function loadAsr(which) {
   await boot();
   if (model === which) return;
   if (rec) { rec.free(); rec = null; }
-  await fetchModel(vad ? [which] : ['vad', which]);
+  if (which === 'accurate') await caches.open(CACHE).then(async c => { for (const r of await c.keys()) if (r.url.includes('/models/accurate/')) await c.delete(r); }).catch(() => {});   // 前の高精度データを消して場所を空ける
+  const data = which === 'accurate' ? 'haas' : which; await fetchModel(vad ? [data] : ['vad', data]);
   postMessage({ type: 'preparing' });
   const m = which === 'light'
     ? { senseVoice: { model: '/model.int8.onnx', language: 'ja', useInverseTextNormalization: 1 } }
-    : { nemoCtc: { model: '/model.int8.onnx' } };
-  rec = new OfflineRecognizer({ featConfig: { sampleRate: SR, featureDim: 80 }, modelConfig: { ...m, tokens: '/tokens.txt', numThreads: 1, debug: 0, provider: 'cpu' }, decodingMethod: 'greedy_search' }, M);
-  // 高精度モデルは長い音声を一度に渡すと途中の言葉を抜かすため、短めに区切る
-  if (!vad) vad = createVad(M, { sileroVad: { model: '/vad.onnx', threshold: .2, minSilenceDuration: which === 'light' ? .6 : .3, minSpeechDuration: .2, maxSpeechDuration: which === 'light' ? 18 : 8, windowSize: 512 }, tenVad: { model: '' }, sampleRate: SR, numThreads: 1, provider: 'cpu', debug: 0, bufferSizeInSeconds: 60 });
-  drop('model.int8.onnx', 'vad.onnx');
+    : { transducer: { encoder: '/encoder.onnx', decoder: '/decoder.onnx', joiner: '/joiner.onnx' }, modelType: 'nemo_transducer' };
+  rec = new OfflineRecognizer({ featConfig: { sampleRate: SR, featureDim: which === 'light' ? 80 : 128 }, modelConfig: { ...m, tokens: '/tokens.txt', numThreads: 1, debug: 0, provider: 'cpu' }, decodingMethod: 'greedy_search' }, M);
+  if (!vad) vad = createVad(M, { sileroVad: { model: '/vad.onnx', threshold: .2, minSilenceDuration: .6, minSpeechDuration: .2, maxSpeechDuration: 18, windowSize: 512 }, tenVad: { model: '' }, sampleRate: SR, numThreads: 1, provider: 'cpu', debug: 0, bufferSizeInSeconds: 60 });
+  drop('model.int8.onnx', 'encoder.onnx', 'decoder.onnx', 'joiner.onnx', 'vad.onnx');
   model = which;
 }
 
@@ -123,13 +123,13 @@ function listen(x) {
   const r = rec.getResult(s); s.free(); r.pairs = (r.tokens || []).map((k, i) => [k, r.timestamps?.[i] || 0]); return r;
 }
 // 声があるのに文字が無い区間を見つけ、そこだけ聞き直す（高精度モデルの抜け対策）
-// 雑音除去で無音になった録音は、高精度モデルが言葉を抜かしたり、ひらがなに崩したりする。ごく小さな雑音を敷いて防ぐ
-function floor(x) {
-  let peak = 0; for (const v of x) peak = Math.max(peak, Math.abs(v)); const g = peak > .001 && peak < .5 ? Math.min(.6 / peak, 12) : 1, F = 320, e = [];
-  for (let i = 0; i + F <= x.length; i += F) { let s = 0; for (let k = i; k < i + F; k++) s += x[k] * x[k]; e.push(s / F); } e.sort((a, b) => a - b);
-  const low = g * g * (e[e.length * .1 | 0] || 0), sd = .006; if (low > .0015 ** 2) return x;   // もともと自然な雑音がある録音には足さない
-  let r = 12345; const u = () => (r = (r * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff, y = new Float32Array(x.length);
-  for (let i = 0; i < x.length; i++) y[i] = x[i] * g + sd * Math.sqrt(-2 * Math.log(u() + 1e-9)) * Math.cos(6.283185 * u()); return y;
+// 聞き直した部分のうち、前後の文字と重なる所（「方向で方向で」など）を除く
+function fresh(a, before, after) {
+  const bare = l => l.map(t => t[0]).join('').replace(/[\s▁、。，．,.?？!！]/g, ''), n = t => bare([t]).length; a = a.slice();
+  const p = bare(before.slice(-14)), q = bare(after.slice(0, 14));
+  for (let L = a.length; L; L--) { const s = bare(a.slice(0, L)); if (s && p.endsWith(s)) { a.splice(0, L); break; } }
+  for (let L = 0; L < a.length; L++) { const s = bare(a.slice(L)); if (s && q.startsWith(s)) { a.splice(L); break; } }
+  return a.some(n) ? a : [];
 }
 function careful(x, depth = 0) {
   const T = listen(x).pairs, D = x.length / SR; if (depth > 1) return T;
@@ -142,39 +142,43 @@ function careful(x, depth = 0) {
     const v = voiced(a + (k ? .25 : 0), b); if (!(T.length ? b - a > .9 && v > .5 : v > .4 && depth === 0 && D > 2)) continue;
     const s = k ? a + .12 : 0, e = Math.min(D, b + .05); let cuts = [[s, e]];
     if (!T.length || e - s > 7) { let h = (s + e) / 2, low = Infinity, best = h; for (let i = Math.max(0, (h - 1) * 50 | 0); i < Math.min(fr.length, (h + 1) * 50); i++) if (fr[i] < low) { low = fr[i]; best = i / 50; } cuts = [[s, best], [best, e]]; }
-    for (const [c, d] of cuts) { const p = x.subarray(c * SR | 0, d * SR | 0), y = new Float32Array(p.length + 6400); y.set(p, 3200); for (const [t, u] of careful(y, depth + 1)) out.push([t, Math.max(c, u + c - .2)]); }
+    for (const [c, d] of cuts) { const p = x.subarray(c * SR | 0, d * SR | 0), y = new Float32Array(p.length + 6400); y.set(p, 3200); for (const [t, u] of fresh(careful(y, depth + 1), out, d >= e ? T.slice(k) : [])) out.push([t, Math.max(c, u + c - .2)]); }
   }
   return out;
-}
-// 言葉の間（ま）で区切る。高精度モデルは「。」をほとんど付けないため。文が終わる形のときだけ付け、途中の息継ぎでは付けない
-const ENDS = /(?:[るうたねよだわぞぜいん]|とく|くて|いて|しといて|って|とで|当で|案で|時で|なきゃ|ちゃ|かも|けど|かな|から)$/, GOES = /^(?:ます|まし|ませ|です|でし|でしょ|し|て|た|だ|さ|れ|ら|と|が|は|を|に|の|も|で|よ|ね|か|な|ん|い|う|く|る|ござ|けど|から|ので|くだ|下さ|思|想)/;
-function pauses(T) {
-  let s = '';
-  return T.map(([k, t], i) => { s += k; const next = T[i + 1]; if (!next || next[1] - t < .48 || !ENDS.test(s) || T.slice(i + 1, i + 3).map(x => x[0]).join('').trim().match(/^[、。？！?!,]/) || GOES.test(next[0].trim() + (T[i + 2]?.[0] || '')) || (/(?:まだ|もう|また|ような|という|みたいな)$/.test(s) && /^(?:分|わ|決|来|届|無)/.test(next[0]))) return [k, t]; return [k + '。', t]; });
 }
 // 少し雑音を足して聞き直し、結果が揺れた所を「自信がない所」として返す
 function doubt(x, text) {
   let peak = 0; for (const v of x) peak = Math.max(peak, Math.abs(v)); const g = peak > .001 && peak < .5 ? Math.min(.6 / peak, 12) : 1, y = new Float32Array(x.length);
-  let r = 777; const u = () => (r = (r * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff; for (let i = 0; i < x.length; i++) y[i] = x[i] * g + .006 * Math.sqrt(-2 * Math.log(u() + 1e-9)) * Math.cos(6.283185 * u());
+  let r = 777; const u = () => (r = (r * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff; for (let i = 0; i < x.length; i++) y[i] = x[i] * g + .02 * Math.sqrt(-2 * Math.log(u() + 1e-9)) * Math.cos(6.283185 * u());
   return Check.diff(text, tidy((listen(y).text || '').replace(/▁/g, ' '))).map(({ w, alt }) => ({ w, alt }));
 }
 let check = false;
 function decode(start, n) {
-  const pad = SR * (model === 'light' ? .4 : .2) | 0, a = Math.max(histAt, start - pad), b = Math.min(histAt + hist.length, start + n + pad);
+  const pad = SR * .4 | 0, a = Math.max(histAt, start - pad), b = Math.min(histAt + hist.length, start + n + pad);
   const x = hist.slice(a - histAt, b - histAt);
   let text, pairs;
   if (model === 'light') { const r = listen(x); text = tidy(r.text || ''); pairs = r.pairs; }
-  else { pairs = pauses(careful(floor(x))); text = tidy(pairs.map(k => k[0]).join('').replace(/▁/g, ' ')); }
+  else { pairs = careful(x); text = tidy(pairs.map(k => k[0]).join('').replace(/▁/g, ' ')); }
   if (junk(text, n / SR)) return;
   const toks = pairs.map(([k, t]) => [k.replace(/[▁]/g, ' ').replace(/<\|[^|]*\|>/g, ''), +(base + a / SR + t).toFixed(2)]).filter(k => k[0]);
   postMessage({ type: 'segment', seg: { a: +(base + start / SR).toFixed(2), b: +(base + (start + n) / SR).toFixed(2), text, toks, chk: check && model !== 'light' ? doubt(x, text) : [] } });
 }
 function drain() { while (!vad.isEmpty()) { const f = vad.front(); vad.pop(); decode(f.start, f.samples.length); } }
 
+// 直近10秒の大きさに合わせて持ち上げる。hist には元の音を残す
+let loud = [];
+function level(x) {
+  for (let i = 0; i < x.length; i += 1600) {
+    let p = 1e-4; const e = Math.min(x.length, i + 1600); for (let k = i; k < e; k++) p = Math.max(p, Math.abs(x[k]));
+    loud.push(p); if (loud.length > 100) loud.shift(); const g = Math.min(.6 / Math.max(...loud), 30); if (g > 1) for (let k = i; k < e; k++) x[k] = Math.max(-1, Math.min(1, x[k] * g));
+  }
+}
+
 function feed(i16) {
   const x = new Float32Array(i16.length); for (let i = 0; i < x.length; i++) x[i] = i16[i] / 32768;
   const keep = Math.max(0, hist.length - SR * 40), h = new Float32Array(hist.length - keep + x.length);
   h.set(hist.subarray(keep)); h.set(x, hist.length - keep); hist = h; histAt += keep; fed += x.length;
+  if (model !== 'light') level(x);                                    // 声の区間を探す前に音量をそろえる（小さい声の見逃しを防ぐ）
   for (let i = 0; i < x.length; i += 8000) { vad.acceptWaveform(x.subarray(i, i + 8000)); drain(); }
   postMessage({ type: 'heard', sec: fed / SR, speaking: vad.isDetected() });
 }

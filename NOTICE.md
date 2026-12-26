@@ -1,11 +1,11 @@
 # 使用しているモデルとソフトウェア
 
-いずれも配布用に分割・圧縮しています。重みの内容は変えていません。
+いずれも配布用に分割・圧縮しています。Haas-ja-v1.5 は、重みの一部を int8 に変換しています。ほかの重みの内容は変えていません。
 
 | 名前 | 作者 | 出典 | ライセンス |
 |---|---|---|---|
 | SenseVoiceSmall（int8、`models/light`） | Alibaba Group / FunAudioLLM | https://github.com/FunAudioLLM/SenseVoice | FunASR Model Open Source License 1.1 |
-| parakeet-tdt_ctc-0.6b-ja（int8のCTC部分を1ファイルに統合、`models/accurate`） | NVIDIA | https://huggingface.co/nvidia/parakeet-tdt_ctc-0.6b-ja | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Haas-ja-v1.5（int8、`models/haas`。[sakurasui 氏のONNX変換版](https://huggingface.co/sakurasui/Haas-ja-v1.5-sherpa-onnx-int8)を、`tools/shrink-haas.py` でさらに圧縮） | Third Intelligence | https://huggingface.co/third-intelligence/Haas-ja-v1.5 | Apache 2.0 |
 | Silero VAD | Silero Team | https://github.com/snakers4/silero-vad | MIT |
 | pyannote segmentation 3.0（int8） | CNRS | https://huggingface.co/pyannote/segmentation-3.0 | MIT |
 | 3D-Speaker CAM++（zh_en common advanced） | Alibaba Group | https://github.com/modelscope/3D-Speaker | Apache 2.0 |

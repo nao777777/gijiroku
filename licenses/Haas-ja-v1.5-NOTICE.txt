@@ -1,0 +1,22 @@
+Haas-ja-v1.5-sherpa-onnx-int8
+
+This is a modified version of Haas-ja-v1.5 by Third Intelligence
+(https://huggingface.co/third-intelligence/Haas-ja-v1.5),
+revision 47249ad0723ee1c8863f5c992325f7e83c69c6d0, licensed under the Apache License 2.0.
+
+Changes from the original:
+- Converted the encoder, prediction network and joint network from NeMo format to ONNX
+  for use with sherpa-onnx (model_type nemo_transducer).
+- Quantized the encoder's MatMul weights to int8 (dynamic quantization); the prediction
+  and joint networks stay float32.
+- Flattened the prediction network's Kimi Delta Attention state into the two state
+  tensors sherpa-onnx passes, and added the ONNX metadata sherpa-onnx expects.
+- Kept only the default "verbatim" transcription mode; the speaker network (focus mode)
+  and the "intended" mode vector are not included.
+
+The conversion pipeline is adapted from oboroge0/Haas-ja-v1.0-onnx-quantized
+(https://huggingface.co/oboroge0/Haas-ja-v1.0-onnx-quantized), whose fla_cpu_shim.py
+reimplements decode-time kernels of flash-linear-attention
+(https://github.com/fla-org/flash-linear-attention, MIT License) in pure PyTorch.
+
+This conversion is unofficial and is not endorsed by Third Intelligence.

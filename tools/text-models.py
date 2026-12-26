@@ -6,7 +6,7 @@ root = pathlib.Path(__file__).resolve().parent.parent
 out = root / 'publish/models'
 ALPHA = np.frombuffer(b'0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+-;<=>?@^_`{|}~', np.uint8)
 man = json.loads((root / 'models/manifest.json').read_text())
-man.pop('accurate', None)
+man.pop('haas', None)
 for group in man.values():
     for parts in group.values():
         for p in parts:

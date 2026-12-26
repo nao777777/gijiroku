@@ -13,7 +13,7 @@ const tx = async (st, mode, f) => { const d = await dbp; return new Promise((ok,
 const save = n => owner ? tx('notes', 'readwrite', s => s.put(n)) : Promise.resolve(toast('別のタブで開いているため、ここでの変更は保存されません', null, null, 5000));
 const range = (id, a = 0, b = 1e9) => IDBKeyRange.bound([id, a], [id, b]);
 const part = (n, a, b) => tx('audio', 'readonly', s => s.getAll(range(n.id, a, b - 1)));      // a番目からb番目の手前まで
-let notes = [], set = { model: '', split: true, check: true, dict: [], names: [], ready: {} };
+let notes = [], set = { model: '', split: true, check: false, dict: [], names: [], ready: {} };
 const saveSet = () => tx('set', 'readwrite', s => s.put(set, 'main'));
 
 /* ---- 小さな部品 ---- */
@@ -26,10 +26,13 @@ const show = v => { for (const x of ['home', 'rec', 'note']) $(x).hidden = x !==
 /* ---- 文字起こしの進行 ---- */
 let W = null, ready = false, cur = null, pumping = false, waiter = null, prog = null, stage = '', failMsg = '', live = null, owner = true, rest = 0, split = null, eta = null, loaded = '';
 const model = () => set.model || 'light';
+const kept = () => model() === 'accurate' ? 'haas' : 'light';                 // 受け取り済みかどうかを覚える名前
+let agreed = false; const swap = () => !agreed && !self.claude && model() === 'accurate' && !!set.ready.accurate && !set.ready.haas;   // 高精度データの入れ替え待ち。大きいので、勝手に受け取らない
+const accept = () => { agreed = true; failMsg = ''; drop(); cur = null; engine(); pump(); };
 function onEngine({ data: d }) {
   if (d.type === 'progress') { prog = d.got / d.total; stage = prog < 1 ? '準備中' : '読み込み中'; status(); }
   if (d.type === 'preparing') { stage = '読み込み中'; prog = null; status(); }
-  if (d.type === 'ready') { ready = true; prog = null; stage = ''; failMsg = ''; if (!set.ready[model()]) { set.ready[model()] = 1; saveSet(); } status(); pump(); }
+  if (d.type === 'ready') { ready = true; prog = null; stage = ''; failMsg = ''; if (!set.ready[kept()]) { set.ready[kept()] = 1; if (kept() === 'haas') { delete set.ready.accurate; set.check = false; } saveSet(); } status(); pump(); }
   if (d.type === 'segment' && cur) addSeg(d.seg);
   if (d.type === 'heard') { const w = waiter; waiter = null; w?.(d); }
   if (d.type === 'done') { const w = waiter; waiter = null; w?.(d); }
@@ -50,6 +53,7 @@ async function pump() {
     for (;;) {
       const n = todo();
       if (!n) { const s = notes.find(x => x.want != null && x.state === 'done'); if (!s) break; awake(); await speakers(s, s.want); continue; }
+      if (!W && swap()) break;
       if (!ready) { if (!failMsg) engine(); break; }
       if (cur !== n && loaded !== model()) { drop(); cur = null; engine(); break; }        // 精度の設定が変わった
       if (cur !== n) { post(n); awake(); }
@@ -124,14 +128,16 @@ function status() {
   const h = $('notice'), known = Object.keys(set.ready).length;
   if (!owner) h.innerHTML = '<div class="card"><p>別のタブでも開いています。録音はそちらのタブで行ってください。</p></div>';
   else if (failMsg) { h.innerHTML = `<div class="card"><p>${esc(failMsg)}</p><button>もう一度試す</button></div>`; h.querySelector('button').onclick = retry; }
+  else if (!W && swap()) { h.innerHTML = '<div class="card"><p><b>高精度の文字起こしが新しくなりました</b><br>誤字が大きく減ります。新しいデータ（約550MB）を1回だけ入れてください。Wi-Fiをおすすめします。入れるまで、録音はできますが文字にはなりません。</p><button id="prep">新しいデータを入れる</button> <button class="quiet" id="pick">標準に切り替える</button></div>'; $('prep').onclick = accept; $('pick').onclick = settings; }
   else if (W && !ready && stage === '準備中') h.innerHTML = `<div class="card"><p><b>文字起こしの準備中${pc}</b><br>このデータを受け取るのは最初の1回だけです。待たずに録音を始められます。</p><progress max="1" ${prog == null ? '' : `value="${prog}"`}></progress></div>`;
   else if (!known && !W) { h.innerHTML = `<div class="card"><p><b>最初に文字起こしデータを入れます</b><br>約${self.claude ? 240 : 200}MB、1回だけです。Wi-Fiをおすすめします。</p><button id="prep">データを入れる</button> <button class="quiet" id="pick">高精度版を選ぶ</button></div>`; $('pick').hidden = !!self.claude; $('prep').onclick = () => engine(); $('pick').onclick = settings; }
   else h.innerHTML = rest ? `<div class="card"><p>前回途中で終わった録音を復元しました。続きから文字にします。</p></div>` : '';
   const j = $('job'), n = open; if (!n) return;
   const wait = n.state === 'todo'; j.hidden = !(wait || n.busy); if (j.hidden) return;
-  const bar = j.querySelector('progress'), b = j.querySelector('button'); b.hidden = !failMsg && !n.busy; b.textContent = n.busy ? '中止する' : 'もう一度試す'; b.onclick = n.busy ? () => stopSplit('user') : retry; bar.hidden = !!failMsg;
+  const bar = j.querySelector('progress'), b = j.querySelector('button'); const sw = !W && !n.busy && !failMsg && swap(); b.hidden = !failMsg && !n.busy && !sw; b.textContent = n.busy ? '中止する' : sw ? 'データを入れる' : 'もう一度試す'; b.onclick = n.busy ? () => stopSplit('user') : sw ? accept : retry; bar.hidden = !!failMsg || sw;
   let t = '', v = null;
   if (failMsg) t = failMsg; else if (n.busy) { t = '話者を分けています。このまま読んだり直したりできます。'; v = split?.p || null; if (v) t += ` ${Math.floor(v * 100)}%`; }
+  else if (sw) t = '新しい高精度データ（約550MB）を入れると、文字起こしが始まります。Wi-Fiをおすすめします。';
   else if (!ready) { t = stage === '準備中' ? `文字起こしデータを受け取っています${pc}` : '文字起こしを始めています'; v = prog; }
   else if (cur === n) { v = n.next / Math.max(1, n.chunks); t = `文字にしています ${Math.floor(v * 100)}%`; const d = n.next - eta.i, m = (Date.now() - eta.t) / d * (n.chunks - n.next) / 60000; if (d > 20) t += m < 1 ? '　まもなく終わります' : `　残り約${Math.ceil(m)}分`; if (n.sec > 1200) t += '。画面を開いたままにしてください。閉じても続きから再開できます'; } else t = '順番を待っています';
   j.querySelector('span').textContent = t; if (v == null) bar.removeAttribute('value'); else bar.value = v;
@@ -244,7 +250,7 @@ function sum() {
   const n = open, s = n.sum, el = $('sum'); if (!s) { el.innerHTML = '<p class="none" style="margin-top:20px">文字起こしが終わると、ここに要点・決定事項・ToDoが並びます。</p>'; return; }
   const L = KIND[n.kind] || KIND.会議;
   const box = (k, t, body, c, add) => `<div class="sec ${k}" id="s-${k}"><h2>${icon(k)}<span>${t}</span>${c == null ? '' : `<small>${c}件</small>`}${add ? `<button class="quiet" data-add="${k}" aria-label="${t}に追加">${icon('add')}追加</button>` : ''}</h2>${body}</div>`;
-  const left = queue(n).length, old = n.chunks && !n.segs.some(g => g.chk);
+  const left = queue(n).length, old = set.check && n.chunks && !n.segs.some(g => g.chk);
   el.innerHTML = (n.segs.length ? `<div class="rev"><div><b>${left ? `確認したい所が${left}か所あります` : '確認したい所はありません'}</b><span>${old ? '文字起こしをやり直すと、聞き取りに自信がない所も分かります。' : left ? '決定・ToDo・保留に関わる言葉と、登録した名前に近い言葉です。' : '印が付かない間違いもあります。大事な所は「全文」や音声でも確かめてください。'}</span></div>${left ? `<button class="main" data-rev>${icon('check')}順に確認する</button>` : ''}<button class="quiet" data-names>人名・用語を登録</button></div>` : '') + `<div class="over">${KEYS.slice(1).map((k, i) => `<button class="${k}" data-go="${k}"><b>${s[k].length}</b><span>${L[i + 1].replace('・確認が必要なこと', '')}</span></button>`).join('')}</div>` +
     KEYS.map((k, i) => box(k, L[i], `${s[k].length ? '' : `<p class="none">見つかりませんでした。${i && n.segs.length ? '「全文」で発言を押すと、ここに入れられます。' : ''}</p>`}<ul>${s[k].map(x => { const T = `<div class="txt" contenteditable="plaintext-only" role="textbox" aria-label="${L[i]}" data-k="${k}" data-id="${esc(x.id)}">${esc(x.text)}</div>${at(x.at) || '<span></span>'}`; return k === 'todos' ? `<li class="todo${x.done ? ' done' : ''}"><input type="checkbox" aria-label="済んだ" data-c="${esc(x.id)}" ${x.done ? 'checked' : ''}>${T}<div class="sub"><label>担当<input data-f="who" data-id="${esc(x.id)}" value="${esc(x.who)}" placeholder="未定"></label><label>期限<input data-f="due" data-id="${esc(x.id)}" value="${esc(x.due)}" placeholder="未定"></label></div></li>` : `<li>${T}</li>`; }).join('')}</ul>`, s[k].length, true)).join('') +
     (n.memos.length ? box('memos', 'メモ', `<ul>${n.memos.map(m => `<li><div class="txt">${esc(m.text)}</div>${at(m.t)}</li>`).join('')}</ul>`, n.memos.length) : '') +
@@ -402,11 +408,11 @@ function restore(n) {
   renew(m); return m;
 }
 async function settings() {
-  const hi = await fetch('models/manifest.json').then(r => r.json()).then(j => !!j.accurate).catch(() => true);
+  const hi = await fetch('models/manifest.json').then(r => r.json()).then(j => !!j.haas).catch(() => true);
   const e = await navigator.storage?.estimate?.().catch(() => null);
-  dialog(`<h2>設定</h2><h3>文字起こしの精度</h3><label class="ck"><input type="radio" name="m" value="light" ${model() === 'light' ? 'checked' : ''}><span><b>標準</b>（約${self.claude ? 240 : 200}MB）<br>スマホ向け。速くて軽い</span></label><label class="ck" ${hi ? '' : 'hidden'}><input type="radio" name="m" value="accurate" ${model() === 'accurate' ? 'checked' : ''}><span><b>高精度</b>（約520MB）<br>誤りが減る。新しめのスマホやパソコン向け。iPhoneではメモリ不足で動かないことがあります</span></label>
+  dialog(`<h2>設定</h2><h3>文字起こしの精度</h3><label class="ck"><input type="radio" name="m" value="light" ${model() === 'light' ? 'checked' : ''}><span><b>標準</b>（約${self.claude ? 240 : 200}MB）<br>スマホ向け。速くて軽い</span></label><label class="ck" ${hi ? '' : 'hidden'}><input type="radio" name="m" value="accurate" ${model() === 'accurate' ? 'checked' : ''}><span><b>高精度</b>（約550MB）<br>誤りが減る。新しめのスマホやパソコン向け。iPhoneではメモリ不足で動かないことがあります</span></label>
   <h3>話者</h3><label class="ck"><input id="sp" type="checkbox" ${set.split ? 'checked' : ''}><span>終わったら自動で話者を分ける</span></label>
-  <label class="ck"><input id="ck" type="checkbox" ${set.check ? 'checked' : ''}><span>聞き取りに自信がない所に印を付ける<br>高精度のときだけ。2回聞くため、時間が長くなります</span></label>
+  <label class="ck"><input id="ck" type="checkbox" ${set.check ? 'checked' : ''}><span>聞き取りに自信がない所に印を付ける<br>高精度のときだけ。時間が約2倍かかり、見つかるのは誤りの2〜3割です</span></label>
   <h3>人名・用語</h3><p>音が近い間違いを見つけて、候補を出します。</p><button id="nm" class="quiet">登録する${set.names.length ? `（${set.names.length}件）` : ''}</button>
   <h3>いつも直す言葉</h3><p>決まった間違いを、いつも自動で直します。</p><div id="dc"></div><button id="da" class="quiet">言葉を追加</button>
   <h3>バックアップと復元</h3><p>文字とまとめをファイルに保存します（音声は含みません）。</p><div class="opts"><button id="bk">バックアップを保存</button><button id="rs">バックアップから戻す</button><input id="rf" type="file" accept=".json,application/json" hidden><button data-x class="main">閉じる</button></div><p>${e?.usage ? `使用中の容量 約${Math.round(e.usage / 1e6)}MB。` : ''}データはこのブラウザの中だけにあります。閲覧データを消すと議事録も消えるため、ときどきバックアップを保存してください。</p><p>アプリの版: ${esc(await version() || '不明')}</p>`, (d, close) => {
