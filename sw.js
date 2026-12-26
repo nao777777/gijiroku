@@ -1,5 +1,5 @@
 // オフラインでも開けるようにし、このサイト以外への通信をすべて止める。
-const V = 'gijiroku-app-8fb9929297', MODELS = 'gijiroku-models-2', FILES = ['./', 'index.html', 'style.css', 'app.js', 'minutes.js', 'export.js', 'importer.js', 'vendor/mediabunny.js', 'voice.js', 'vendor/ort.js', 'vendor/ort-loader.js', 'engine.js', 'recorder-worklet.js', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-512.png', 'vendor/sherpa.js', 'vendor/asr.js', 'vendor/vad.js', 'vendor/speaker-diarization.js'];
+const V = 'gijiroku-app-ad04367212', MODELS = 'gijiroku-models-2', FILES = ['./', 'index.html', 'style.css', 'app.js', 'minutes.js', 'export.js', 'importer.js', 'vendor/mediabunny.js', 'voice.js', 'vendor/ort.js', 'vendor/ort-loader.js', 'engine.js', 'recorder-worklet.js', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-512.png', 'vendor/sherpa.js', 'vendor/asr.js', 'vendor/vad.js', 'vendor/speaker-diarization.js'];
 // 更新は一式がそろってから、画面側が手の空いたときに合図して切り替える（新旧のファイルを混ぜない）
 self.addEventListener('message', e => { if (e.data === 'go') self.skipWaiting(); });
 // 合図の仕組みが無い古い版からは、すぐに切り替える（次に開いたときから新しい版になる）
