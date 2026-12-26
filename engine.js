@@ -8,7 +8,7 @@
   lock('fetch', (r, o = {}) => { const u = typeof r === 'string' || r instanceof URL ? String(r) : r.url, m = String(o.method || r.method || 'GET').toUpperCase(); return here(u) && m === 'GET' && !o.body ? real(u, { cache: o.cache || 'default', credentials: 'same-origin', referrerPolicy: 'no-referrer' }) : Promise.reject(new TypeError('blocked')); });
   for (const k of ['XMLHttpRequest', 'WebSocket', 'WebSocketStream', 'EventSource', 'WebTransport', 'BroadcastChannel', 'Worker']) if (k in self) lock(k, undefined);
 }
-importScripts('vendor/sherpa.js', 'vendor/asr.js', 'vendor/vad.js', 'vendor/speaker-diarization.js');
+importScripts('check.js', 'vendor/sherpa.js', 'vendor/asr.js', 'vendor/vad.js', 'vendor/speaker-diarization.js');
 const SR = 16000, CACHE = 'gijiroku-models-2', WASM = '2.0.4-1', ORT = '1.22.0';
 let M, vad, rec, model, fed = 0, queue = Promise.resolve();
 
@@ -152,6 +152,13 @@ function pauses(T) {
   let s = '';
   return T.map(([k, t], i) => { s += k; const next = T[i + 1]; if (!next || next[1] - t < .48 || !ENDS.test(s) || T.slice(i + 1, i + 3).map(x => x[0]).join('').trim().match(/^[、。？！?!,]/) || GOES.test(next[0].trim() + (T[i + 2]?.[0] || '')) || (/(?:まだ|もう|また|ような|という|みたいな)$/.test(s) && /^(?:分|わ|決|来|届|無)/.test(next[0]))) return [k, t]; return [k + '。', t]; });
 }
+// 少し雑音を足して聞き直し、結果が揺れた所を「自信がない所」として返す
+function doubt(x, text) {
+  let peak = 0; for (const v of x) peak = Math.max(peak, Math.abs(v)); const g = peak > .001 && peak < .5 ? Math.min(.6 / peak, 12) : 1, y = new Float32Array(x.length);
+  let r = 777; const u = () => (r = (r * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff; for (let i = 0; i < x.length; i++) y[i] = x[i] * g + .006 * Math.sqrt(-2 * Math.log(u() + 1e-9)) * Math.cos(6.283185 * u());
+  return Check.diff(text, tidy((listen(y).text || '').replace(/▁/g, ' '))).map(({ w, alt }) => ({ w, alt }));
+}
+let check = false;
 function decode(start, n) {
   const pad = SR * (model === 'light' ? .4 : .2) | 0, a = Math.max(histAt, start - pad), b = Math.min(histAt + hist.length, start + n + pad);
   const x = hist.slice(a - histAt, b - histAt);
@@ -160,7 +167,7 @@ function decode(start, n) {
   else { pairs = pauses(careful(floor(x))); text = tidy(pairs.map(k => k[0]).join('').replace(/▁/g, ' ')); }
   if (junk(text, n / SR)) return;
   const toks = pairs.map(([k, t]) => [k.replace(/[▁]/g, ' ').replace(/<\|[^|]*\|>/g, ''), +(base + a / SR + t).toFixed(2)]).filter(k => k[0]);
-  postMessage({ type: 'segment', seg: { a: +(base + start / SR).toFixed(2), b: +(base + (start + n) / SR).toFixed(2), text, toks } });
+  postMessage({ type: 'segment', seg: { a: +(base + start / SR).toFixed(2), b: +(base + (start + n) / SR).toFixed(2), text, toks, chk: check && model !== 'light' ? doubt(x, text) : [] } });
 }
 function drain() { while (!vad.isEmpty()) { const f = vad.front(); vad.pop(); decode(f.start, f.samples.length); } }
 
@@ -199,7 +206,7 @@ async function sample(x, turns, s) {
 const jobs = {
   load: m => loadAsr(m.model).then(() => postMessage({ type: 'ready', heap: M.HEAPU8.length })).then(() => { ahead().catch(() => {}); }),
   reset: m => { vad.reset(); hist = new Float32Array(0); histAt = fed = 0; base = m.offset || 0; },
-  pcm: m => feed(m.pcm),
+  pcm: m => { check = !!m.check; feed(m.pcm); },
   flush: () => { vad.flush(); drain(); postMessage({ type: 'done' }); },
   diarize: m => diarize(m.pcm),
 };

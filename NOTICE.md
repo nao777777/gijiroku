@@ -12,5 +12,6 @@
 | sherpa-onnx 2.0.4（WASM。`tools/build-vendor.py` でブラウザ用に改変） | k2-fsa / Xiaomi | https://github.com/k2-fsa/sherpa-onnx | Apache 2.0 |
 | Mediabunny 1.66.8（`vendor/mediabunny.js`、無改変） | Vanilagy | https://github.com/Vanilagy/mediabunny | MPL 2.0 |
 | ONNX Runtime Web 1.22.0（`vendor/ort*`、ファイル名のみ変更） | Microsoft | https://github.com/microsoft/onnxruntime | MIT |
+| 漢字の読み（`yomi.js`。KANJIDIC から読みだけを抜き出して並べ直したもの） | Electronic Dictionary Research and Development Group | https://www.edrdg.org/wiki/index.php/KANJIDIC_Project （[davidluzgouveia/kanji-data](https://github.com/davidluzgouveia/kanji-data) 経由） | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
 
 ONNX形式への変換は [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/releases) の配布物によります。ライセンス本文は `licenses/` にあります。

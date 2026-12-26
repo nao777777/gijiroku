@@ -13,7 +13,7 @@ const tx = async (st, mode, f) => { const d = await dbp; return new Promise((ok,
 const save = n => owner ? tx('notes', 'readwrite', s => s.put(n)) : Promise.resolve(toast('別のタブで開いているため、ここでの変更は保存されません', null, null, 5000));
 const range = (id, a = 0, b = 1e9) => IDBKeyRange.bound([id, a], [id, b]);
 const part = (n, a, b) => tx('audio', 'readonly', s => s.getAll(range(n.id, a, b - 1)));      // a番目からb番目の手前まで
-let notes = [], set = { model: '', split: true, dict: [], ready: {} };
+let notes = [], set = { model: '', split: true, check: true, dict: [], names: [], ready: {} };
 const saveSet = () => tx('set', 'readwrite', s => s.put(set, 'main'));
 
 /* ---- 小さな部品 ---- */
@@ -55,7 +55,7 @@ async function pump() {
       if (cur !== n) { post(n); awake(); }
       let c = await tx('audio', 'readonly', s => s.get([n.id, n.next]));
       if (!c && n.next < n.chunks && n.state !== 'recording') c = new Int16Array(CH);
-      if (c) { if (n.cut) { c = c.slice(n.cut); n.cut = 0; } if (!await send({ type: 'pcm', pcm: c })) break; n.next++; status(); }
+      if (c) { if (n.cut) { c = c.slice(n.cut); n.cut = 0; } if (!await send({ type: 'pcm', pcm: c, check: set.check && !(n === live && n.chunks - n.next > 8) })) break; n.next++; status(); }
       else if (n.state === 'recording') break;
       else { if (!await send({ type: 'flush' })) break; cur = null; await finish(n); }
     }
@@ -244,7 +244,8 @@ function sum() {
   const n = open, s = n.sum, el = $('sum'); if (!s) { el.innerHTML = '<p class="none" style="margin-top:20px">文字起こしが終わると、ここに要点・決定事項・ToDoが並びます。</p>'; return; }
   const L = KIND[n.kind] || KIND.会議;
   const box = (k, t, body, c, add) => `<div class="sec ${k}" id="s-${k}"><h2>${icon(k)}<span>${t}</span>${c == null ? '' : `<small>${c}件</small>`}${add ? `<button class="quiet" data-add="${k}" aria-label="${t}に追加">${icon('add')}追加</button>` : ''}</h2>${body}</div>`;
-  el.innerHTML = `<div class="over">${KEYS.slice(1).map((k, i) => `<button class="${k}" data-go="${k}"><b>${s[k].length}</b><span>${L[i + 1].replace('・確認が必要なこと', '')}</span></button>`).join('')}</div>` +
+  const left = queue(n).length, old = n.chunks && !n.segs.some(g => g.chk);
+  el.innerHTML = (n.segs.length ? `<div class="rev"><div><b>${left ? `確認したい所が${left}か所あります` : '確認したい所はありません'}</b><span>${old ? '文字起こしをやり直すと、聞き取りに自信がない所も分かります。' : left ? '決定・ToDo・保留に関わる言葉と、登録した名前に近い言葉です。' : '印が付かない間違いもあります。大事な所は「全文」や音声でも確かめてください。'}</span></div>${left ? `<button class="main" data-rev>${icon('check')}順に確認する</button>` : ''}<button class="quiet" data-names>人名・用語を登録</button></div>` : '') + `<div class="over">${KEYS.slice(1).map((k, i) => `<button class="${k}" data-go="${k}"><b>${s[k].length}</b><span>${L[i + 1].replace('・確認が必要なこと', '')}</span></button>`).join('')}</div>` +
     KEYS.map((k, i) => box(k, L[i], `${s[k].length ? '' : `<p class="none">見つかりませんでした。${i && n.segs.length ? '「全文」で発言を押すと、ここに入れられます。' : ''}</p>`}<ul>${s[k].map(x => { const T = `<div class="txt" contenteditable="plaintext-only" role="textbox" aria-label="${L[i]}" data-k="${k}" data-id="${esc(x.id)}">${esc(x.text)}</div>${at(x.at) || '<span></span>'}`; return k === 'todos' ? `<li class="todo${x.done ? ' done' : ''}"><input type="checkbox" aria-label="済んだ" data-c="${esc(x.id)}" ${x.done ? 'checked' : ''}>${T}<div class="sub"><label>担当<input data-f="who" data-id="${esc(x.id)}" value="${esc(x.who)}" placeholder="未定"></label><label>期限<input data-f="due" data-id="${esc(x.id)}" value="${esc(x.due)}" placeholder="未定"></label></div></li>` : `<li>${T}</li>`; }).join('')}</ul>`, s[k].length, true)).join('') +
     (n.memos.length ? box('memo', 'メモ', `<ul>${n.memos.map(m => `<li><div class="txt">${esc(m.text)}</div>${at(m.t)}</li>`).join('')}</ul>`, n.memos.length) : '') +
     (s.flow?.length || s.words.length ? box('flow', '話題の流れ', (s.words.length ? `<div class="chips">${s.words.map(w => `<button data-w="${esc(w)}">${esc(w)}</button>`).join('')}</div>` : '') + `<ul>${(s.flow || []).map(x => `<li><div class="txt"><b>${esc(x.words.join('・') || '（話題語なし）')}</b><br>${esc(x.text)}</div>${at(x.at)}</li>`).join('')}</ul>`) : '') +
@@ -253,19 +254,20 @@ function sum() {
 const own = n => { n.mine = true; save(n); };
 $('sum').addEventListener('focusout', e => { const d = e.target.dataset, n = open; if (!n || !d) return; if (d.k) { const a = n.sum[d.k], x = a.find(y => y.id === d.id), v = e.target.innerText.trim(); if (!x || v === x.text) return; if (v) { x.text = v; own(n); } else { const i = a.indexOf(x), old = x; a.splice(i, 1); own(n); sum(); if (old.text) toast('1件消しました', '元に戻す', () => { a.splice(i, 0, old); own(n); if (open === n) sum(); }); } } if (d.f) { const x = n.sum.todos.find(y => y.id === d.id); if (x && x[d.f] !== e.target.value.trim()) { x[d.f] = e.target.value.trim(); own(n); } } });
 $('sum').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && (e.target.dataset.k || e.target.dataset.f)) { e.preventDefault(); e.target.blur(); } };
-$('sum').onclick = e => { const d = (e.target.closest('button') || e.target).dataset, n = open; if (d.go) $('s-' + d.go).scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); if (d.t) play(+d.t); if (d.c) { const x = n.sum.todos.find(y => y.id === d.c); x.done = e.target.checked; e.target.closest('li').classList.toggle('done', x.done); own(n); }
+$('sum').onclick = e => { const d = (e.target.closest('button') || e.target).dataset, n = open; if ('rev' in d) return review(n); if ('names' in d) return names(); if (d.go) $('s-' + d.go).scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); if (d.t) play(+d.t); if (d.c) { const x = n.sum.todos.find(y => y.id === d.c); x.done = e.target.checked; e.target.closest('li').classList.toggle('done', x.done); own(n); }
   if (d.add) { const x = { id: Math.random().toString(36).slice(2, 9), text: '', at: null, who: '', due: '', done: false }; n.sum[d.add].push(x); sum(); $('sum').querySelector(`.txt[data-id="${x.id}"]`).focus(); }
   if (d.w) { tab = 'all'; tabs(); const g = n.segs.find(s => s.text.includes(d.w)); all(d.w); if (g) $('all').querySelector(`[data-i="${g.id}"]`)?.scrollIntoView({ block: 'center' }); } };
 
-const row = (n, g, i, w) => { const p = n.segs[i - 1], who = g.sp != null && (!p || p.sp !== g.sp); const text = w ? esc(g.text).split(esc(w)).join(`<mark>${esc(w)}</mark>`) : esc(g.text);
+const row = (n, g, i, w) => { const p = n.segs[i - 1], who = g.sp != null && (!p || p.sp !== g.sp); const text = w ? esc(g.text).split(esc(w)).join(`<mark>${esc(w)}</mark>`) : marked(g);
   return `<div class="row${g.id === on ? ' on' : ''}" data-i="${esc(g.id)}">${who ? `<button class="who" data-who="${g.sp}"><i style="background:${HUE[g.sp % 8]}" aria-hidden="true">${esc([...n.names[g.sp].replace(/^話者/, '')][0] || '')}</i>${esc(n.names[g.sp])}</button>` : ''}${editing === g.id ? `<textarea aria-label="発言を直す">${esc(g.text)}</textarea><div class="acts" style="padding:0"><button data-a="save">保存</button><button data-a="cancel">やめる</button></div>` : `<div class="say${g.star ? ' star' : ''}" role="button" tabindex="0"><time>${clock(g.a)}</time><span>${text}</span></div>${g.id === on ? `<div class="acts"><button data-a="edit">直す</button><button data-a="star">${g.star ? '重要を外す' : '重要にする'}</button>${n.state === 'done' ? KEYS.slice(1).map((k, i) => `<button data-a="put" data-k="${k}" class="${k}">${(KIND[n.kind] || KIND.会議)[i + 1].replace('・確認が必要なこと', '')}に入れる</button>`).join('') : ''}${g.sp != null ? '<button data-a="who">話者を変える</button>' : ''}</div>` : ''}`}</div>`; };
-function all(w) { const n = open; if (editing) return; $('all').innerHTML = n.segs.map((g, i) => row(n, g, i, w)).join('') || `<p class="none" style="margin-top:20px">${n.state === 'done' ? '声が見つかりませんでした。' : '文字になった発言から順に表示します。'}</p>`; }
+function all(w) { const n = open; if (editing) return; $('all').innerHTML = (n.state === 'done' && n.segs.some(g => spots(g).some(x => x.kind !== 'fact')) ? '<p class="none">色の付いた所は、間違っているかもしれない所です。押すと、聞き直して直せます。</p>' : '') + n.segs.map((g, i) => row(n, g, i, w)).join('') || `<p class="none" style="margin-top:20px">${n.state === 'done' ? '声が見つかりませんでした。' : '文字になった発言から順に表示します。'}</p>`; }
 function paint(id) { const n = open, i = n.segs.findIndex(s => s.id === id), el = i >= 0 && $('all').querySelector(`[data-i="${CSS.escape(id)}"]`); if (el) el.outerHTML = row(n, n.segs[i], i); }
 function select(id) { if (on === id || editing) return; const o = on; on = id; if (o) paint(o); if (id) paint(id); }
 $('all').onkeydown = e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('say')) { e.preventDefault(); e.target.click(); } };
 $('all').onclick = e => {
   const r = e.target.closest('.row'), n = open; if (!r) return; const g = n.segs.find(s => s.id === r.dataset.i), a = e.target.dataset.a, wb = e.target.closest('[data-who]');
   if (wb) return rename(+wb.dataset.who);
+  const sp = e.target.closest('[data-w]'); if (sp && n.state === 'done') return review(n, g.id, sp.dataset.w);
   if (e.target.closest('.say')) { select(g.id); return play(g.a); }
   if (a === 'edit') { $('au').pause(); editing = g.id; paint(g.id); const t = $('all').querySelector('textarea'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); }
   if (a === 'cancel') { editing = null; paint(g.id); }
@@ -274,6 +276,62 @@ $('all').onclick = e => {
   if (a === 'put') { const k = e.target.dataset.k; n.sum ??= Minutes.build(n); if (n.sum[k].some(x => x.at === g.a && x.text === Minutes.clean(g.text))) return toast('もう入っています'); n.sum[k].push({ id: Math.random().toString(36).slice(2, 9), text: Minutes.clean(g.text), at: g.a, who: '', due: Minutes.due(g.text), done: false }); own(n); sum(); toast(e.target.textContent.replace('入れる', '入れました')); }
   if (a === 'who') dialog(`<h2>この発言の話者</h2><div class="opts">${Object.entries(n.names).map(([k, v]) => `<button data-s="${k}">${esc(v)}</button>`).join('')}<button data-s="new">新しい話者</button></div>`, (d, close) => d.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { let k = b.dataset.s; if (k === 'new') { k = Object.keys(n.names).length; n.names[k] = '話者' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[k % 26]; } g.sp = +k; if (!n.mine) rebuild(n); save(n); close(); draw(); }));
 };
+/* ---- 間違いかもしれない所の確認 ---- */
+const seen = new WeakMap(); let nameV = 0;
+// 1つの発言の中の、確認したい所。確認済み（g.ok）は除く
+function spots(g) {
+  const key = g.text + '|' + (g.ok?.length || 0) + '|' + nameV, c = seen.get(g); if (c?.key === key) return c.list;
+  const ok = new Set(g.ok), list = [], add = (kind, x) => { if (x.i < 0 || ok.has(x.w) || list.some(y => x.i < y.i + y.w.length && y.i < x.i + x.w.length)) return; list.push({ ...x, kind }); };
+  if (set.names.length) for (const x of Check.near(g.text, set.names)) add('name', x);
+  for (const x of g.chk || []) add('doubt', { ...x, i: g.text.indexOf(x.w) });
+  for (const x of Check.facts(g.text)) add('fact', x);
+  list.sort((a, b) => a.i - b.i); seen.set(g, { key, list }); return list;
+}
+const marked = g => { let o = '', p = 0; for (const x of spots(g)) { if (x.kind === 'fact') continue; o += esc(g.text.slice(p, x.i)) + `<mark class="${x.kind}" data-w="${esc(x.w)}">${esc(x.w)}</mark>`; p = x.i + x.w.length; } return o + esc(g.text.slice(p)); };
+// 順に確認する所: まとめに使われた発言の中と、登録した名前に近い所だけ（長い会議で多くなりすぎないように）
+function queue(n) {
+  const used = n.sum ? ['decisions', 'todos', 'open'].flatMap(k => n.sum[k].map(x => x.text)) : [], out = [];
+  for (const g of n.segs) for (const x of spots(g)) if (x.kind === 'name' || used.some(t => t.includes(x.w) && (t.includes(g.text.slice(Math.max(0, x.i - 3), x.i + x.w.length)) || t.includes(g.text.slice(x.i, x.i + x.w.length + 3))))) out.push({ g, ...x });
+  return out;
+}
+const when2 = (g, i) => { let c = 0; for (const [k, t] of g.toks || []) { c += k.trim().length; if (c > i) return t; } return g.a + (g.b - g.a) * i / Math.max(1, g.text.length); };
+let until = null; $('au').addEventListener('timeupdate', () => { if (until != null && here() > until) { until = null; $('au').pause(); } });
+function review(n, id, word) {
+  const later = new Set(), tag = x => x.g.id + '|' + x.w; let done = 0;
+  const one = id && n.segs.filter(g => g.id === id).flatMap(g => spots(g).filter(x => x.w === word).map(x => ({ g, ...x })))[0];
+  const WHY = { name: '登録した言葉に音が近い所', doubt: '聞き取りに自信がない所', fact: '大事な数字・日付' };
+  dialog('', d => {
+    const end = () => { if (d.open) return; d.removeEventListener('close', end); until = null; $('au').pause(); if (open === n) draw(); }; d.addEventListener('close', end);
+    const fix = (x, v, every) => {
+      for (const g of every ? n.segs : [x.g]) { const t = g === x.g ? g.text.slice(0, x.i) + v + g.text.slice(x.i + x.w.length) : g.text.split(x.w).join(v); if (t === g.text) continue; if (n.sum) for (const k of KEYS) for (const y of n.sum[k]) if (n.mine && (every || y.text.includes(g.text.slice(Math.max(0, x.i - 3), x.i + x.w.length)) || y.at === g.a)) y.text = y.text.split(x.w).join(v); g.text = t; g.edited = true; (g.ok ??= []).push(v); }
+      if (!n.mine) rebuild(n); save(n);
+    };
+    const next = () => {
+      const rest = one ? (done ? [] : [one]) : queue(n).filter(x => !later.has(tag(x))), x = rest[0]; until = null; $('au').pause();
+      if (!x) { if (one) return d.close(); d.innerHTML = `<h2>確認が終わりました</h2><p>${later.size ? `${later.size}か所は、あとで確認できます。` : '印を付けた所は、すべて確認しました。印が付かない間違いもあるため、大事な所は音声でも確かめてください。'}</p><div class="opts"><button class="main" id="end">閉じる</button></div>`; d.querySelector('#end').onclick = () => d.close(); return; }
+      const t = x.g.text, a = Math.max(0, x.i - 28), b = x.i + x.w.length, more = n.segs.reduce((c, g) => c + g.text.split(x.w).length - 1, 0) - 1, can = x.alt && x.alt !== x.w;
+      d.innerHTML = `<div class="step"><h2>${WHY[x.kind]}</h2>${one ? '' : `<small>残り${rest.length}か所</small>`}</div><p class="say2">${a ? '…' : ''}${esc(t.slice(a, x.i))}<mark class="${x.kind}">${esc(x.w)}</mark>${esc(t.slice(b, b + 28))}${b + 28 < t.length ? '…' : ''}</p>
+        ${n.chunks ? `<button id="hear" class="hear">${icon('play')}この前後を聞く</button>` : ''}<div class="opts">${can ? `<button id="alt"${x.kind === 'name' ? ' class="main"' : ''}><small>候補</small>「${esc(x.alt)}」に直す</button>` : ''}<button id="ok">「${esc(x.w)}」で合っている</button></div>
+        <label for="fx">ほかの言葉に直す</label><div class="fx"><input id="fx" autocomplete="off" enterkeyhint="done" placeholder="正しい言葉"><button id="put" class="main">直す</button></div>${more > 0 ? `<label class="ck"><input type="checkbox" id="ev"><span>ほかの${more}か所の「${esc(x.w)}」も同じように直す</span></label>` : ''}
+        <div class="foot">${one ? '' : '<button id="skip">あとで</button>'}<button id="end">閉じる</button></div>`;
+      const Q = s => d.querySelector(s), go = v => { if (!v) return; fix(x, v, Q('#ev')?.checked); done++; next(); };
+      if (Q('#hear')) Q('#hear').onclick = async () => { const s = when2(x.g, x.i); until = null; await play(Math.max(0, s - 1.5)); until = s + 3; };
+      if (can) Q('#alt').onclick = () => go(x.alt); Q('#ok').onclick = () => { (x.g.ok ??= []).push(x.w); save(n); done++; next(); };
+      Q('#put').onclick = () => go(Q('#fx').value.trim()); Q('#fx').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); go(e.target.value.trim()); } };
+      if (Q('#skip')) Q('#skip').onclick = () => { later.add(tag(x)); next(); }; Q('#end').onclick = () => d.close();
+    };
+    next();
+  });
+}
+function names() {
+  dialog(`<h2>人名・用語</h2><p>参加者の名前、社名、専門用語を入れておくと、音が近い間違いを見つけて候補を出します。読みを入れると、より正確になります。</p><div id="nl"></div><button id="na" class="quiet">${icon('add')}追加</button><div class="opts"><button data-x class="main">保存して閉じる</button></div>`, d => {
+    const Q = s => d.querySelector(s), draw2 = () => { Q('#nl').innerHTML = set.names.map((x, i) => `<div class="dict nm"><input data-i="${i}" data-f="w" value="${esc(x.w)}" placeholder="例: 高橋" aria-label="言葉"><input data-i="${i}" data-f="y" value="${esc(x.y)}" placeholder="読み: たかはし" aria-label="読み"><button data-r="${i}">消す</button></div>`).join(''); };
+    if (!set.names.length) set.names.push({ w: '', y: '' }); draw2();
+    Q('#nl').oninput = e => { const t = e.target.dataset; set.names[t.i][t.f] = e.target.value.trim(); }; Q('#nl').onclick = e => { if (e.target.dataset.r) { set.names.splice(+e.target.dataset.r, 1); draw2(); } };
+    Q('#na').onclick = () => { set.names.push({ w: '', y: '' }); draw2(); [...d.querySelectorAll('[data-f=w]')].pop().focus(); };
+    const end = () => { if (d.open) return; d.removeEventListener('close', end); set.names = set.names.filter(x => x.w); nameV++; saveSet(); if (open) draw(); }; d.addEventListener('close', end);
+  });
+}
 function rename(k) { const n = open; dialog(`<h2>話者の名前</h2><p>この議事録の全体に反映します。</p><input id="nm" value="${/^話者[A-Z]$/.test(n.names[k]) ? '' : esc(n.names[k])}" placeholder="${esc(n.names[k])}" aria-label="名前" autocomplete="off"><div class="opts"><button id="ok" class="main">決める</button></div>`, (d, close) => { const f = () => { const v = d.querySelector('#nm').value.trim(), old = n.names[k]; if (v && v !== old) { n.names[k] = v; if (!n.mine) rebuild(n); else for (const t of n.sum.todos) if (t.who === old) t.who = v; save(n); draw(); } close(); }; d.querySelector('#ok').onclick = f; d.querySelector('#nm').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) f(); }; }); }
 $('title').onchange = () => { const v = $('title').value.trim(); if (v) { open.title = v; open.named = true; save(open); } else $('title').value = open.title; };
 $('title').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) e.target.blur(); };
@@ -338,7 +396,7 @@ function restore(n) {
   const item = x => ({ id: rid(), text: str(x?.text), at: num(x?.at), who: str(x?.who), due: str(x?.due), done: !!x?.done, star: !!x?.star });
   const m = { ...blank(num(n.at) || Date.now(), str(n.title) || '議事録'), id: str(n.id), named: !!n.named, sec: num(n.sec) || 0, state: 'done', mine: !!n.mine, kind: KIND[n.kind] ? n.kind : '会議', names: {}, stars: arr(n.stars).map(num).filter(x => x != null), memos: arr(n.memos).map(x => ({ t: num(x?.t), text: str(x?.text) })) };
   for (const [k, v] of Object.entries(n.names || {})) if (/^\d+$/.test(k)) m.names[k] = str(v);
-  m.segs = n.segs.map(s => ({ id: str(s?.id) || rid(), a: num(s?.a) || 0, b: num(s?.b) || 0, text: str(s?.text), raw: str(s?.raw ?? s?.text), sp: num(s?.sp), star: !!s?.star, edited: !!s?.edited, toks: arr(s?.toks).filter(k => Array.isArray(k)).map(k => [str(k[0]), num(k[1]) || 0]) }));
+  m.segs = n.segs.map(s => ({ id: str(s?.id) || rid(), a: num(s?.a) || 0, b: num(s?.b) || 0, text: str(s?.text), raw: str(s?.raw ?? s?.text), sp: num(s?.sp), star: !!s?.star, edited: !!s?.edited, ok: arr(s?.ok).map(str), ...(Array.isArray(s?.chk) ? { chk: s.chk.map(x => ({ w: str(x?.w), alt: str(x?.alt) })).filter(x => x.w) } : {}), toks: arr(s?.toks).filter(k => Array.isArray(k)).map(k => [str(k[0]), num(k[1]) || 0]) }));
   for (const s of m.segs) if (s.sp != null) m.names[s.sp] ??= '話者' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[s.sp % 26];
   if (n.sum) m.sum = { v: +n.sum.v || 1, flow: arr(n.sum.flow).map(x => ({ at: num(x?.at) || 0, words: arr(x?.words).map(str), text: str(x?.text) })), words: arr(n.sum.words).map(str), ...Object.fromEntries(KEYS.map(k => [k, arr(n.sum[k]).map(item)])) }; else rebuild(m);
   renew(m); return m;
@@ -348,17 +406,19 @@ async function settings() {
   const e = await navigator.storage?.estimate?.().catch(() => null);
   dialog(`<h2>設定</h2><h3>文字起こしの精度</h3><label class="ck"><input type="radio" name="m" value="light" ${model() === 'light' ? 'checked' : ''}><span><b>標準</b>（約${self.claude ? 240 : 200}MB）<br>スマホ向け。速くて軽い</span></label><label class="ck" ${hi ? '' : 'hidden'}><input type="radio" name="m" value="accurate" ${model() === 'accurate' ? 'checked' : ''}><span><b>高精度</b>（約520MB）<br>誤りが減る。新しめのスマホやパソコン向け。iPhoneではメモリ不足で動かないことがあります</span></label>
   <h3>話者</h3><label class="ck"><input id="sp" type="checkbox" ${set.split ? 'checked' : ''}><span>終わったら自動で話者を分ける</span></label>
-  <h3>言葉の登録</h3><p>人名や専門用語の間違いを、いつも自動で直します。</p><div id="dc"></div><button id="da" class="quiet">言葉を追加</button>
+  <label class="ck"><input id="ck" type="checkbox" ${set.check ? 'checked' : ''}><span>聞き取りに自信がない所に印を付ける<br>高精度のときだけ。2回聞くため、時間が長くなります</span></label>
+  <h3>人名・用語</h3><p>音が近い間違いを見つけて、候補を出します。</p><button id="nm" class="quiet">登録する${set.names.length ? `（${set.names.length}件）` : ''}</button>
+  <h3>いつも直す言葉</h3><p>決まった間違いを、いつも自動で直します。</p><div id="dc"></div><button id="da" class="quiet">言葉を追加</button>
   <h3>バックアップと復元</h3><p>文字とまとめをファイルに保存します（音声は含みません）。</p><div class="opts"><button id="bk">バックアップを保存</button><button id="rs">バックアップから戻す</button><input id="rf" type="file" accept=".json,application/json" hidden><button data-x class="main">閉じる</button></div><p>${e?.usage ? `使用中の容量 約${Math.round(e.usage / 1e6)}MB。` : ''}データはこのブラウザの中だけにあります。閲覧データを消すと議事録も消えるため、ときどきバックアップを保存してください。</p><p>アプリの版: ${esc(await version() || '不明')}</p>`, (d, close) => {
     const Q = s => d.querySelector(s), dc = () => { Q('#dc').innerHTML = set.dict.map((x, i) => `<div class="dict"><input data-i="${i}" data-f="from" value="${esc(x.from)}" placeholder="間違い" aria-label="間違い"><span>→</span><input data-i="${i}" data-f="to" value="${esc(x.to)}" placeholder="正しい" aria-label="正しい"><button data-r="${i}">消す</button></div>`).join(''); };
     dc(); Q('#dc').oninput = e => { const t = e.target.dataset; set.dict[t.i][t.f] = e.target.value.trim(); saveSet(); }; Q('#dc').onclick = e => { if (e.target.dataset.r) { set.dict.splice(+e.target.dataset.r, 1); saveSet(); dc(); } };
     Q('#da').onclick = () => { set.dict.push({ from: '', to: '' }); dc(); [...d.querySelectorAll('[data-f=from]')].pop().focus(); };
     d.querySelectorAll('[name=m]').forEach(r => r.onchange = () => { set.model = r.value; saveSet(); if (!failMsg && (live || pumping)) toast('次の文字起こしから切り替わります'); else { failMsg = ''; drop(); cur = null; pump(); } status(); });
     const tidy = () => { if (d.open) return; d.removeEventListener('close', tidy); set.dict = set.dict.filter(x => x.from && x.to); saveSet(); }; d.addEventListener('close', tidy);
-    Q('#sp').onchange = e => { set.split = e.target.checked; saveSet(); };
-    Q('#bk').onclick = () => { close(); const t = new Date(); out(`議事録のバックアップ ${t.getFullYear()}-${t.getMonth() + 1}-${t.getDate()}.json`, new Blob([JSON.stringify({ app: 'gijiroku', v: 1, notes: notes.filter(n => n.state === 'done').map(({ busy, want, ...n }) => n), dict: set.dict })], { type: 'application/json' })); };
+    Q('#sp').onchange = e => { set.split = e.target.checked; saveSet(); }; Q('#ck').onchange = e => { set.check = e.target.checked; saveSet(); }; Q('#nm').onclick = () => { close(); names(); };
+    Q('#bk').onclick = () => { close(); const t = new Date(); out(`議事録のバックアップ ${t.getFullYear()}-${t.getMonth() + 1}-${t.getDate()}.json`, new Blob([JSON.stringify({ app: 'gijiroku', v: 1, notes: notes.filter(n => n.state === 'done').map(({ busy, want, ...n }) => n), dict: set.dict, names: set.names })], { type: 'application/json' })); };
     Q('#rs').onclick = () => Q('#rf').click();
-    Q('#rf').onchange = async e => { try { const j = JSON.parse(await e.target.files[0].text()); if (j.app !== 'gijiroku' || !Array.isArray(j.notes)) throw 0; let c = 0; for (const n of j.notes) if (n?.id && Array.isArray(n.segs) && !notes.some(x => x.id === n.id)) { const m = restore(n); await save(m); notes.push(m); c++; } for (const x of j.dict || []) if (x.from && x.to && !set.dict.some(y => y.from === x.from)) set.dict.push({ from: String(x.from), to: String(x.to) }); saveSet(); close(); list(); toast(`${c}件を戻しました`); } catch { toast('このファイルはバックアップとして読めませんでした'); } };
+    Q('#rf').onchange = async e => { try { const j = JSON.parse(await e.target.files[0].text()); if (j.app !== 'gijiroku' || !Array.isArray(j.notes)) throw 0; let c = 0; for (const n of j.notes) if (n?.id && Array.isArray(n.segs) && !notes.some(x => x.id === n.id)) { const m = restore(n); await save(m); notes.push(m); c++; } for (const x of j.dict || []) if (x.from && x.to && !set.dict.some(y => y.from === x.from)) set.dict.push({ from: String(x.from), to: String(x.to) }); for (const x of j.names || []) if (x?.w && !set.names.some(y => y.w === x.w)) set.names.push({ w: String(x.w), y: String(x.y || '') }); nameV++; saveSet(); close(); list(); toast(`${c}件を戻しました`); } catch { toast('このファイルはバックアップとして読めませんでした'); } };
   });
 }
 $('openSet').onclick = settings;
