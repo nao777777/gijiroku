@@ -6,7 +6,7 @@ const FILL = /(?:えーっと|えーと|えっと|えと|えー+|あのー+|う�
 const clean = t => t.replace(FILL, '').replace(/^(?:はい|あの|その|まあ|じゃあ|では|で)[、,\s]+/, '').replace(/^[、。,\s]+/, '').trim();
 const DUE = /((?:本日|今日|明日|明後日|あした|あす|あさって|次回|次の(?:会議|打ち合わせ|ミーティング)|今週|来週|再来週|今月|来月|年内|年明け|月末|週明け|週末|午前|午後)?(?:中|末|の)?(?:\d{1,2}月)?(?:\d{1,2}日)?(?:[月火水木金土日]曜日?)?(?:の)?(?:午前|午後|朝|夕方|\d{1,2}時(?:半|\d{1,2}分)?)?(?:中|末|頃)?)(?:までに|まで|に(?=提出|送|連絡|報告|共有|提示|納品|実施|開催))/g;
 // 判定の前に、聞き取りで平仮名になりやすい語をそろえる（表示する文は変えない）
-const V = 4;   // まとめの判定の版。上げると、保存済みの議事録も次に開いたとき作り直す
+const V = 5;   // まとめの判定の版。上げると、保存済みの議事録も次に開いたとき作り直す
 const KANA = [['けってい', '決定'], ['きまり', '決まり'], ['きめまし', '決めまし'], ['きまった', '決まった'], ['かくにん', '確認'], ['けんとう', '検討'], ['れんらく', '連絡'], ['じゅんび', '準備'], ['おくって', '送って'], ['おくり', '送り'], ['つくって', '作って'], ['つくり', '作り'], ['分から', 'わから'], ['分かり', 'わかり'], ['判り', 'わかり'], ['判ら', 'わから'], ['下さい', 'ください'], ['欲しい', 'ほしい'], ['行きましょう', 'いきましょう'], ['行こう', 'いこう'], ['行くこと', 'いくこと'], ['頂け', 'いただけ'], ['良い', 'いい']];
 const same = t => KANA.reduce((s, [x, y]) => s.split(x).join(y), t);
 const WORK = '確認|対応|作成|準備|連絡|共有|送付|提出|調査|修正|報告|手配|調整|用意|整理|登録|更新|依頼|発注|予約|実施|相談|見積もり?|印刷|設定|説明|案内|集計|記入|入力|変更|参加|訪問|電話|掲載|投稿|募集|購入|注文|支払い?|担当|検討';
@@ -28,7 +28,7 @@ const PAST = /(?:ました|でした|ていた|てくれた|てくれました)(
 const POLITE = /(?:ご注意|ご了承|ご覧|ご安心|気をつけて|お待ち|お聞き|お座り|お集まり|お入り)ください|^(?:.{0,8})よろしくお願い|^(?:よろしく|どうぞ|お疲れ|おつかれ|ありがとう)/;
 
 // くだけた話し方。上の決まりで選べなかった文だけに使う
-const C_OPEN = /(?:かな|かなあ|のか)(?:ね|と)?[。？?]?$|決まら(?:ない|ん)|(?:怖い|こわい|悩む|悩み|迷う|困る|困った)(?:ね|な|よ|よね|んだよね|です)*。?$|話し合(?:わないと|う必要|いが必要)|(?:返事|連絡|回答|返信|報告)(?:が|は|も)?(?:まだ)?(?:来|き|届い|もらえ|ない)(?:て)?(?:い)?(?:ない|ません|なく)|(?:どう(?:する|しよ)|(?:誰|いつ|どこ|どれ|どっち|いくら|何時|何人).{0,10}(?:する|やる|だっけ|かな|だろう|がいい))(?:う|か|の|かな|ね|よ)*[。？?]?$|(?:まだ|ちょっと|いまいち|はっきり).{0,8}(?:読めない|見えない|微妙|難しい|厳しい)|どうか(?:は|が)?微妙|考えさせて|(?:また|今度|次|来週|来月|後で|あとで).{0,8}(?:決めよう|話そう|話し合|考えよう|相談しよう|決める)|(?:は|が)まだ(?:です|だ|なんだ)?(?:よ|ね|けど|よね)*。?$|(?:高い|足りない|間に合わない|厳しい|難しい|危ない|無理)(?:かも|んじゃない)|相談(?:だ|です|しよう|しないと)|どうかな|(?:どっち|どちら)(?:が|に|でも)/;
+const C_OPEN = /まだ.{0,8}(?:確認|連絡|相談|調整)(?:でき|し)て(?:い)?(?:ない|ません)|(?:かな|かなあ|のか)(?:ね|と)?[。？?]?$|決まら(?:ない|ん)|(?:怖い|こわい|悩む|悩み|迷う|困る|困った)(?:ね|な|よ|よね|んだよね|です)*。?$|話し合(?:わないと|う必要|いが必要)|(?:返事|連絡|回答|返信|報告)(?:が|は|も)?(?:まだ)?(?:来|き|届い|もらえ|ない)(?:て)?(?:い)?(?:ない|ません|なく)|(?:どう(?:する|しよ)|(?:誰|いつ|どこ|どれ|どっち|いくら|何時|何人).{0,10}(?:する|やる|だっけ|かな|だろう|がいい))(?:う|か|の|かな|ね|よ)*[。？?]?$|(?:まだ|ちょっと|いまいち|はっきり).{0,8}(?:読めない|見えない|微妙|難しい|厳しい)|どうか(?:は|が)?微妙|考えさせて|(?:また|今度|次|来週|来月|後で|あとで).{0,8}(?:決めよう|話そう|話し合|考えよう|相談しよう|決める)|(?:は|が)まだ(?:です|だ|なんだ)?(?:よ|ね|けど|よね)*。?$|(?:高い|足りない|間に合わない|厳しい|難しい|危ない|無理)(?:かも|んじゃない)|相談(?:だ|です|しよう|しないと)|どうかな|(?:どっち|どちら)(?:が|に|でも)/;
 const C_ASK = /(?:て|で)(?:もらって|もらっても|いただいて|くれて)(?:も)?いい|(?:さん|くん|君|ちゃん)に(?:お願い|頼|やって|任せ)|(?:誰か|だれか).{1,14}(?:て|で)(?:ね|よ|。|$)|(?:と|ど)いて(?:ね|よ|くれ|。|$)|(?:よろしく|頼む|頼んだ|頼むね)(?:ね|よ|な|です)*。?$|(?:さん|くん|君|ちゃん|部長|課長|先生).{0,4}(?:担当|に任せ|が担当|の担当)|担当(?:は|が).{1,10}(?:さん|くん|君|で|です)|(?:送っ|やっ|出し|作っ|書い|持ってき|調べ|聞い|買っ|教え|見|直し|準備し|用意し|確認し|連絡し|電話し|予約し|まとめ|届け|渡し|決め|考え|(?:て|で)き)(?:て|と(?:い)?て)(?:ね|よ|くれ|な)*。?$/;
 const C_WILL = /(?:て|で)みる(?:ね|よ|わ|から)*。?$|(?:とく|ておく|てくる|ときます)(?:ね|よ|わ|から|な)*。?$|(?:俺|僕|私|わたし|自分|こっち|うち)(?:が|は|で)?.{0,16}(?:やる|する|行く|出す|作る|送る|書く|持ってく|買う|調べる|聞く)(?:ね|よ|わ|から)*。?$|(?:しないと|やらないと|なきゃ|なくちゃ)(?:ね|な|いけない|だめ)*。?$/;
 const C_DEC = /そういうことで(?:。|$|ね|よ|お願い)|(?:で|に)いい(?:と思|んじゃない|です|よ|ね)|(?:時間|時刻)は.{0,8}時.{0,4}(?:です|だよ|ね)|(?:案|それ|これ|方|ほう|曜日|[0-9０-９]日|時|円|個|人|場所|予定)(?:で|に)(?:いい(?:よ|ね|です|と思|んじゃ)|OK|オッケー|オーケー|大丈夫|する|しとこ|お願い|。?$)|(?:って|と(?:い)?う)ことで(?:。|$|ね|よ|いい)|(?:は|も)(?:やめ(?:とこう|ておこう|よう|ます|る)|なし(?:で|に|です|だ)|あり(?:で|です))|(?:やめ(?:とこう|ておこう)|そうしよう|これに(?:しよ|する)|それに(?:しよ|する)|(?:に|と)する(?:ね|よ|から)*。?$)|(?:会費|参加費|料金|値段|価格|予算|締め切り|締切|期限|日程|日時|開始|集合|場所|会場|担当)は.{1,18}(?:です|だよ|だね|になります|ね)(?:ね|よ)*。?$/;
@@ -45,7 +45,7 @@ function sentences(segs) {
   // 息継ぎで分かれただけの発言は、つないで一文として読む
   const joined = [];
   segs.forEach((s, i) => { const l = joined.at(-1), text = punct(s.text); if (l && l.sp === s.sp && s.a - l.b < .7 && !/[。？！?!]$/.test(l.text) && HALF.test(l.text) && l.text.length < 80) { l.text += text; l.b = s.b; l.star ||= s.star; } else joined.push({ i, sp: s.sp, star: s.star, b: s.b, text }); });
-  joined.forEach(s => { const i = s.i; for (const t of s.text.match(/[^。！？!?]+[。！？!?]*/g) || []) { const c = clean(t); if (c.replace(/[、。！？!?\s]/g, '').length >= 4) out.push({ i, t: c, sp: s.sp, star: s.star }); } });
+  joined.forEach(s => { const i = s.i; for (const t of s.text.match(/[^。！？!?]+[。！？!?]*/g) || []) { const c = clean(t); if (c.replace(/[、。！？!?\s]/g, '').length >= 4) out.push({ i, t: c, full: t.trim(), sp: s.sp, star: s.star }); } });
   return out;
 }
 // 漢字・カタカナ・英数の連なりを、話題を表す語として数える
@@ -62,8 +62,65 @@ function owner(t, sp, names) {
   return WILL.test(t) && !ASK.test(t) && names[sp] ? names[sp] : '';
 }
 
+/* 前後の流れを読んで、分かれた発言を1件にまとめる。言葉は変えず「提案 → 同意」のように並べる */
+const PROP = /(?:いかが(?:でしょう|です)|どう(?:でしょう|ですか|かな|です(?:か)?ね|だろう)|(?:に|と|て|で|を)?(?:し|行き|いき|やり|変え|始め|やめ|増やし|減らし|頼み|使い|送り)ませんか|(?:が|で|に|は|も)?(?:いい|よい|よさそう|良さそう)(?:と思い|と思う|んじゃない|のでは|かな|かと|です)|ほうがいい|たいと(?:思い|考え)|(?:を|に|と)(?:提案|推し)|(?:案|予定|方向)(?:です|で(?:考え|検討|進めたい))|(?:で|に)(?:よろしい|いい|大丈夫|問題ない)(?:です|でしょう)(?:か|ね)|にします[?？]|(?:ない|ません)[?？])/;
+// 「天気がいいですね」のような感想は提案と見なさない
+const PROPOSE = { test: t => PROP.test(t) && !(/(?:が|は|も)(?:いい|よい|良い)(?:です|な|なあ|かな)?(?:ね|よね|よ)?。?$/.test(t) && !/案|方|ほう|日|時|曜|月/.test(t)) };
+const NO = /(?:難しい|厳しい|無理|反対|(?:でき|出来)(?:ない|ません|かね)|やめた(?:ほう|方))/;   // 提案への反対
+const AGREE = /^(?:(?:そう|いい|よい|良い|賛成|同意|異議(?:なし|は?ありません|ない)|OK|オッケー|オーケー|了解|問題(?:ない|ありません|なし)|大丈夫|それ(?:で|が|は)(?:いい|お願い|いき|行き|大丈夫|問題|OK|進め|よろし)|そ(?:う|れに)し(?:ましょう|よう|ます)|私も(?:それ|賛成|いい|同じ)|承知|わかりました|分かりました|構いません|結構です|よろしいと).{0,24}|.{0,10}(?:賛成(?:です|だ|します)|異議なし|異議ありません|それで(?:いき|行き|お願い|進め|決まり).{0,12}|その(?:方向|案|形|内容|日程|日)で.{0,14}))$/;
+const REFUSE = /(?:難し|厳し|無理|反対|できな|できませ|困り|やめ(?:た|よ|ま)|違い(?:ます)?|でき(?:かね)|(?:よく|良く)ない|けど|ですが|心配|不安|もう少し)/;
+// 中身が前の発言にある言い方（「それでお願いします」「この件は確定ですね」など）
+const VAGUE = /^(?:(?:では|じゃあ?|それでは|よし|はい|うん|ええ)[、\s]*)*(?:(?:出し|送り|渡し|進め)ます|それ|これ|その|この|そう(?:し|いう)|そういう|以上|決まり|決定|OK|オッケー|了解|承知|わかりました|分かりました|やって|やります|対応し|了承)/;
+const ACCEPT = /^(?:(?:はい|うん|ええ|了解(?:です|しました)?|承知(?:しました|いたしました)|わかりました|分かりました|わかった|OK(?:です)?|オッケー)[、。\s]*)+/;
+const topic = t => (t.match(/^(?:(?:では|じゃあ|それで|あと|次に|次は|そして|やっぱり|ちなみに|すみません|ごめん(?:なさい)?|訂正です(?:が)?)[、\s]*)?([^、。はがを]{2,14}?)(?:は|に(?:ついて|関して)は?|の件は?)(?!い|ず)/) || [])[1]?.replace(/^(?:今回の|次回の|その|この)/, '');
+const ASKED = /(?:どこ|いつ|誰|だれ|いくら|どれ|どっち|どちら|何(?:時|人|日|円|個|曜日)|どう).{0,16}(?:か|かな|かね|の|う|っけ|する|いい)(?:ね)?[。？?]*$/;
+function link(S, note, L, names) {
+  const { decisions: D, todos: T, open: O } = L, at = new Map(), idx = new Map();
+  for (const k of ['decisions', 'todos', 'open']) for (const x of L[k]) at.set(x.s, [k, x]);
+  S.forEach((s, i) => idx.set(s, i));
+  const drop = x => { for (const l of [D, T, O]) { const i = l.indexOf(x); if (i >= 0) l.splice(i, 1); } at.delete(x.s); }, near = (i, j) => note.segs[S[j].i].a - note.segs[S[i].i].b < 25;
+  const add = (list, x) => { list.push(x); at.set(x.s, [list === D ? 'decisions' : 'todos', x]); };
+  const join = (i, j) => S[i].t.replace(/[。\s]+$/, '') + ' → ' + S[j].t, gone = new Set(), body = t => same(t).replace(ACCEPT, '');
+  for (let j = 1; j < S.length; j++) {
+    const t = same(S[j].t), [kj, xj] = at.get(S[j]) || [], q = /[?？]$|(?:でしょうか|ますか|ですか)(?:ね)?。?$/.test(t);
+    // 依頼 → 引き受け: 引き受けた人を担当にする
+    const pi = gone.has(j - 1) && j > 1 && S[j - 1].sp === S[j].sp && VAGUE.test(body(S[j].t).replace(/^.{0,8}(?:まで|中)(?:に)?/, '') || 'それ') ? j - 2 : j - 1, late = pi === j - 2, [kp, xp] = at.get(S[pi]) || [];
+    if (kp === 'todos' && ASK.test(same(S[pi].t)) && near(pi, j) && !q && !REFUSE.test(t) && S[j].t.length < 34 && (/^(?:はい|了解|承知|わかりました|わかった|分かりました|OK|オッケー)/.test(S[j].full) || ACCEPT.test(t) || (late && kj === 'todos')) && kj !== 'decisions' && !/て(?:ください|もらえ|ほしい)/.test(t)) {
+      if (!xp.who && names[S[j].sp] && S[j].sp !== S[pi].sp) xp.who = names[S[j].sp]; if (!xp.due) xp.due = due(t);
+      const mine = late || VAGUE.test(body(S[j].t)) || (kj === 'todos' && body(S[j].t).length < 14); if (mine || !kj) { if (kj) drop(xj); if (kj || due(t)) xp.text = join(pi, j); gone.add(j); } continue;
+    }
+    // 提案や質問 → 同意・決定
+    const agree = AGREE.test(t) && !REFUSE.test(t) && !q, vague = kj === 'decisions' && VAGUE.test(t) && !(topic(t) && !/件|方向|内容|案|形/.test(topic(t))) && !/[0-9０-９]/.test(t);
+    // 提案 → 反対や持ち帰り: 決まらなかった話として、提案と並べて残す
+    if (kj === 'open' && kp !== 'decisions' && kp !== 'todos' && kp !== 'open' && S[j].sp !== S[pi].sp && near(pi, j) && !topic(t) && PROPOSE.test(same(S[pi].t))) { xj.text = join(pi, j); xj.at = note.segs[S[pi].i].a; gone.add(pi); continue; }
+    if (!kj && NO.test(t) && !kp && S[j].sp !== S[pi].sp && near(pi, j) && !gone.has(pi) && PROPOSE.test(same(S[pi].t))) { const x = { id: Math.random().toString(36).slice(2, 9), text: join(pi, j), at: note.segs[S[pi].i].a, s: S[pi] }; O.push(x); at.set(S[pi], ['open', x]); gone.add(pi); gone.add(j); continue; }
+    // 「誰がやりますか」→「私がやります」
+    if (kj === 'todos' && kp !== 'todos' && kp !== 'decisions' && near(pi, j) && !gone.has(pi) && /誰|だれ|どなた/.test(same(S[pi].t)) && ASKED.test(same(S[pi].t))) { xj.text = join(pi, j); xj.at = note.segs[S[pi].i].a; if (kp) drop(xp); gone.add(pi); gone.add(j); continue; }
+    if (!agree && !vague && !(kj === 'decisions')) continue;
+    let hit = -1;
+    for (let i = j - 1, n = 0; i >= 0 && n < 4 && near(i, j); i--, n++) {
+      if (gone.has(i)) continue; const u = same(S[i].t), k = at.get(S[i])?.[0]; if (AGREE.test(u) && !PROPOSE.test(u)) continue; if (u.length < 7) continue;
+      if (REFUSE.test(u) && k !== 'decisions' && !PROPOSE.test(u)) break;
+      if ((agree || vague) && k !== 'todos' && (PROPOSE.test(u) || (vague && (k === 'decisions' || words(S[i].t).length)))) { hit = i; break; }
+      if (!agree && !vague && ASKED.test(u) && k !== 'todos' && !(topic(u) && topic(t) && topic(u) !== topic(t))) { hit = i; break; }
+      if (k === 'todos' || agree) break;
+    }
+    if (hit < 0) { if (agree && [j - 1, j - 2].some(i => gone.has(i)) && !/[0-9０-９]/.test(t)) { if (kj === 'decisions') drop(xj); gone.add(j); } continue; }   // 続けての同意は重ねて載せない
+    const [kh, xh] = at.get(S[hit]) || [], text = kh === 'decisions' && xh.text.includes(' → ') ? xh.text : join(hit, j);
+    if (kh === 'decisions' && !vague) { if (agree && kj === 'decisions' && !/[0-9０-９]/.test(t)) { drop(xj); gone.add(j); } continue; }                       // すでに決まった話への相づち
+    if (kj) drop(xj); if (kh) drop(xh); add(D, { ...(xh || xj || { id: Math.random().toString(36).slice(2, 9) }), s: S[hit], text, at: note.segs[S[hit].i].a }); gone.add(j);
+  }
+  // あとで決まった保留と、あとで変わった決定は、最後の形にまとめる
+  for (const l of [O, D]) for (const x of [...l]) {
+    const a = topic(same(x.s.t)), i = idx.get(x.s); if (!a || !words(a).length) continue;
+    const y = D.find(d => d !== x && idx.get(d.s) > i && topic(same(d.s.t)) === a && (l === O || /変更|やっぱり|訂正|変え|延期|改め/.test(d.text))); if (!y) continue;
+    drop(x); y.text = x.text.replace(/[。\s]+$/, '') + ' → ' + y.text; y.at = x.at;
+  }
+  for (const l of [D, T, O]) l.sort((a, b) => a.at - b.at || idx.get(a.s) - idx.get(b.s)); return gone;
+}
+
 function build(note) {
-  const S = sentences(note.segs || []), names = note.names || {}, used = new Set(), pick = (s, x) => { used.add(s); return { id: Math.random().toString(36).slice(2, 9), text: s.t, at: note.segs[s.i].a, ...x }; };
+  const S = sentences(note.segs || []), names = note.names || {}, used = new Set(), pick = (s, x) => { used.add(s); return { id: Math.random().toString(36).slice(2, 9), text: s.t, at: note.segs[s.i].a, s, ...x }; };
   const decisions = [], todos = [], open = [];
   for (const s of S) {
     if (s.t.length < 6) continue;
@@ -72,7 +129,7 @@ function build(note) {
     if (POLITE.test(t) && !when) continue;
     if (NEG.test(t)) open.push(pick(s));
     else if (YES.test(t) || (/(?:時|日|円|曜日?|人|個|案)(?:から)?でお願いし/.test(t) && !/までに/.test(t))) decisions.push(pick(s));
-    else if (/持ち帰|保留|未定/.test(t)) open.push(pick(s));
+    else if (/持ち帰|保留|未定|(?:検討|考え)させて/.test(t)) open.push(pick(s));
     else if (ASK.test(t) && !past && t.length > 7) task();
     else if (OPEN.test(t) && !(past && !/課題|問題|懸念/.test(t))) open.push(pick(s));
     else if (/ことに|ということで|結論/.test(t) && DEC.test(t) && !q) decisions.push(pick(s));
@@ -84,6 +141,8 @@ function build(note) {
     else if (!q && (C_ASK.test(t) || C_WILL.test(t))) task();
     else if (C_DEC.test(t)) decisions.push(pick(s));
   }
+  for (const i of link(S, note, { decisions, todos, open }, names)) used.add(S[i]);
+  for (const x of [...decisions, ...todos, ...open]) { used.add(x.s); delete x.s; }
   // 要点: 話題語を多く含み、ほかの発言ともつながりの強い文を、重複を避けて選ぶ
   const df = new Map(), W = S.map(s => new Set(words(s.t)));
   for (const w of W) for (const x of w) df.set(x, (df.get(x) || 0) + 1);
@@ -106,7 +165,7 @@ function build(note) {
       const ws = [...f].map(([w, c]) => [w, c * Math.log(1 + total / inG.get(w)) * Math.sqrt(w.length)]).sort((a, b) => b[1] - a[1]).slice(0, 4).map(x => x[0]);
       const top = g.reduce((a, i) => score[i] > score[a] ? i : a, g[0]); flow.push({ at: k * step, words: ws, text: S[top].t, to: note.segs[S[top].i].a }); });
   }
-  return { v: V, flow, points: got.sort((a, b) => a - b).map(i => pick(S[i], { star: !!S[i].star })), decisions, todos, open, words: keywords(S) };
+  return { v: V, flow, points: got.sort((a, b) => a - b).map(i => pick(S[i], { star: !!S[i].star })).map(({ s, ...x }) => x), decisions, todos, open, words: keywords(S) };
 }
 
 const JA = /[\u3040-\u30ff\u3400-\u9fff\uff00-\uffef、。]/;

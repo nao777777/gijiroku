@@ -48,21 +48,24 @@ const step = (row, r, y) => { for (const c of r) { const nx = [row[0] + 1]; for 
 const TITLE = /^(?:さん|くん|君|ちゃん|様|さま|氏|先生|部長|課長|係長|社長|主任|店長|専務|常務)/;
 // 読みが無いときは、漢字の読みの組み合わせから推測する
 function sounds({ w, y }) { if (y) return [hira(y).replace(/[^ぁ-んー]/g, '')]; let all = ['']; for (const c of w) { const r = read(c); if (!r) return []; all = all.flatMap(a => r.map(x => a + x)).slice(0, 400); } return all.filter(x => x.length >= 2); }
-const memo = new Map();
+const memo = new Map(), base = c => DAKU[c] || c;
 function near(t, words) {
-  const out = [];
+  const out = [], rd = [...Array(t.length)].map((_, i) => read(t[i])), head = rd.map(r => r && new Set(r.map(y => base(y[0]))));   // 読みの1文字目で先に絞る
+  const tt = [...t.matchAll(new RegExp(TITLE.source.slice(1), 'g'))].map(m => m.index), soon = i => tt.some(k => k > i && k <= i + 14);
   for (const x of words) {
-    if (!x.w) continue; const key = x.w + '|' + (x.y || ''); let ys = memo.get(key); if (!ys) memo.set(key, ys = sounds(x)); if (!ys.length) continue;
+    if (!x.w) continue; const key = x.w + '|' + (x.y || ''); let ys = memo.get(key); if (!ys) memo.set(key, ys = sounds(x)); if (!ys.length) continue; const h = [...new Set(ys.map(y => base(y[0])))]; if (!head.some(s => s && h.some(c => s.has(c)))) continue;
     const busy = new Uint8Array(t.length); for (let i = t.indexOf(x.w); i >= 0; i = t.indexOf(x.w, i + 1)) busy.fill(1, i, i + x.w.length);
     for (let i = 0; i < t.length; i++) {
-      if (busy[i] || (i && CLS(t[i]) === 'k' && CLS(t[i - 1]) === 'k')) continue; const first = read(t[i]); if (!first) continue; let best = null;
+      if (!head[i] || !h.some(c => head[i].has(c))) continue;
+      if (busy[i] || (i && CLS(t[i]) === 'k' && CLS(t[i - 1]) === 'k')) continue; const first = rd[i], hon = soon(i); let best = null;
       for (const y of ys) {
         if (y.length < 2 || !first.some(r => eq(r[0], y[0]))) continue;
-        let row = Array.from({ length: y.length + 1 }, (_, j) => j);
+        const most = hon || (x.y && y.length >= 5) ? 1 : 0; let row = most ? Array.from({ length: y.length + 1 }, (_, j) => j) : null, pos = [0];
         for (let j = i; j < t.length && j < i + Math.max(8, y.length + 1) && !busy[j]; j++) {
-          const rs = read(t[j]); if (!rs) break; const rows = rs.map(r => step(row, r, y)); row = rows[0].map((_, k) => Math.min(...rows.map(r => r[k])));
-          if (Math.min(...row) > 1) break;
-          const s = t.slice(i, j + 1), after = t.slice(j + 1), titled = TITLE.test(after), kana = !/[\u4e00-\u9fff\u30a0-\u30ff]/.test(s), d = row[y.length];
+          const rs = rd[j]; if (!rs) break; let d;
+          if (most) { const rows = rs.map(r => step(row, r, y)); row = rows[0].map((_, k) => Math.min(...rows.map(r => r[k]))); if (Math.min(...row) > most) break; d = row[y.length]; }
+          else { const nx = []; for (const p of pos) for (const r of rs) { let k = 0; while (k < r.length && p + k < y.length && eq(r[k], y[p + k])) k++; if (k === r.length && !nx.includes(p + k)) nx.push(p + k); } pos = nx; if (!pos.length) break; d = pos.includes(y.length) ? 0 : 9; }   // ぴったり合う時だけ拾う場合は、速い方法で比べる
+          const s = t.slice(i, j + 1), after = t.slice(j + 1), titled = TITLE.test(after), kana = !/[\u4e00-\u9fff\u30a0-\u30ff]/.test(s);
           if (CLS(t[j]) === 'k' && CLS(t[j + 1] || '') === 'k' && !titled) continue;                              // 熟語の途中で切らない
           if (y.length < 3 && !titled) continue;
           const allow = titled && y.length >= 3 ? 1 : x.y && y.length >= 5 ? 1 : 0;
