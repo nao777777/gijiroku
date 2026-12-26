@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ja" translate="no"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'">
+<title>アプリの更新</title>
+<style>:root{color-scheme:light dark}body{font:18px/1.7 system-ui,sans-serif;max-width:32em;margin:0 auto;padding:32px 20px}a,button{display:block;box-sizing:border-box;width:100%;padding:16px;margin-top:20px;border:0;border-radius:10px;background:#00a86b;color:#04140d;font:700 18px system-ui,sans-serif;text-align:center;text-decoration:none}[hidden]{display:none}</style>
+<!-- models/ の下は、どの版の sw.js も素通しにする。古い版が残った端末でも、このページは必ず最新が開く -->
+<h1>アプリの更新</h1>
+<p>アプリを新しい版に入れ替えます。録音・議事録・文字起こしデータは消えません。録音中や文字起こし中は、終わってから押してください。</p>
+<button id="go">更新する</button><p id="msg" role="status"></p><a id="open" href="../" hidden>アプリを開く</a>
+<script>
+const $ = i => document.getElementById(i), say = t => $('msg').textContent = t, apps = async () => (await caches.keys()).filter(k => k.startsWith('gijiroku-app-'));
+$('go').onclick = async () => {
+  $('go').hidden = true; say('更新しています。このままお待ちください…');
+  try {
+    const old = (await apps()).map(k => k.slice(13, 19)).join(' / ') || 'なし';
+    const r = await fetch('../sw.js', { cache: 'reload' }); if (!r.ok) throw 0;                 // つながらないときは、何も消さずに終える
+    const t = await r.text(), v = t.match(/gijiroku-app-(\w+)/)[1], files = [...t.match(/FILES = \[(.*?)\]/)[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
+    for (const k of await apps()) await caches.delete(k);
+    for (const g of await navigator.serviceWorker.getRegistrations()) if (new URL(g.scope).pathname === new URL('../', location).pathname) await g.unregister();
+    for (const f of files) if (!(await fetch('../' + f, { cache: 'reload' })).ok) throw 0;
+    say(`更新できました。前の版: ${old}　新しい版: ${v.slice(0, 6)}`); $('open').hidden = false;
+  } catch { say('更新できませんでした。通信を確かめて、もう一度押してください。'); $('go').hidden = false; }
+};
+</script></html>
