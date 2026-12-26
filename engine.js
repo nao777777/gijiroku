@@ -138,12 +138,18 @@ function careful(x, depth = 0) {
   }
   return out;
 }
+// 言葉の間（ま）で区切る。高精度モデルは「。」をほとんど付けないため。文が終わる形のときだけ付け、途中の息継ぎでは付けない
+const ENDS = /(?:[るうたねよだわぞぜいん]|とく|くて|いて|しといて|って|とで|当で|案で|時で|なきゃ|ちゃ|かも|けど|かな|から)$/, GOES = /^(?:ます|まし|ませ|です|でし|でしょ|し|て|た|だ|さ|れ|ら|と|が|は|を|に|の|も|で|よ|ね|か|な|ん|い|う|く|る|ござ|けど|から|ので|くだ|下さ|思|想)/;
+function pauses(T) {
+  let s = '';
+  return T.map(([k, t], i) => { s += k; const next = T[i + 1]; if (!next || next[1] - t < .48 || !ENDS.test(s) || T.slice(i + 1, i + 3).map(x => x[0]).join('').trim().match(/^[、。？！?!,]/) || GOES.test(next[0].trim() + (T[i + 2]?.[0] || '')) || (/(?:まだ|もう|また|ような|という|みたいな)$/.test(s) && /^(?:分|わ|決|来|届|無)/.test(next[0]))) return [k, t]; return [k + '。', t]; });
+}
 function decode(start, n) {
   const pad = SR * (model === 'light' ? .4 : .2) | 0, a = Math.max(histAt, start - pad), b = Math.min(histAt + hist.length, start + n + pad);
   const x = hist.slice(a - histAt, b - histAt);
   let text, pairs;
   if (model === 'light') { const r = listen(x); text = tidy(r.text || ''); pairs = r.pairs; }
-  else { pairs = careful(x); text = tidy(pairs.map(k => k[0]).join('').replace(/▁/g, ' ')); }
+  else { pairs = pauses(careful(x)); text = tidy(pairs.map(k => k[0]).join('').replace(/▁/g, ' ')); }
   if (junk(text, n / SR)) return;
   const toks = pairs.map(([k, t]) => [k.replace(/[▁]/g, ' ').replace(/<\|[^|]*\|>/g, ''), +(base + a / SR + t).toFixed(2)]).filter(k => k[0]);
   postMessage({ type: 'segment', seg: { a: +(base + start / SR).toFixed(2), b: +(base + (start + n) / SR).toFixed(2), text, toks } });

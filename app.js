@@ -76,10 +76,10 @@ const settle = n => { const a = document.activeElement; if (n === open && a && $
 const rebuild = n => { n.sum = Minutes.build(n); n.mine = false; if (!n.named) { const w = n.sum.words; if (w.length > 1) n.title = `${w[0]}・${w[1]}`; } };
 // 前の版で作ったまとめを、新しい判定で作り直す。手で直した内容は残し、空の項目だけを補う
 function renew(n) {
-  if (n.state !== 'done' || !n.sum || n.sum.v === 2) return false;
+  if (n.state !== 'done' || !n.sum || n.sum.v === Minutes.V) return false;
   if (!n.mine) { rebuild(n); return true; }
   const s = Minutes.build(n); for (const k of ['decisions', 'todos', 'open']) if (!n.sum[k].length) n.sum[k] = s[k].filter(x => !KEYS.some(j => n.sum[j].some(y => y.text === x.text)));
-  n.sum.v = 2; return true;
+  n.sum.v = Minutes.V; return true;
 }
 async function finish(n) {
   mark(n); rebuild(n); n.state = 'done'; delete n.cut; delete n.kept; await save(n);
@@ -236,7 +236,7 @@ function sum() {
   const L = KIND[n.kind] || KIND.会議;
   el.innerHTML = (s.words.length ? `<div class="chips">${s.words.map(w => `<button data-w="${esc(w)}">${esc(w)}</button>`).join('')}</div>` : '') +
     (s.flow?.length ? `<h2>話題の流れ</h2><ul>${s.flow.map(x => `<li><div class="txt"><b>${esc(x.words.join('・') || '（話題語なし）')}</b><br>${esc(x.text)}</div>${at(x.at)}</li>`).join('')}</ul>` : '') +
-    KEYS.map((k, i) => `<h2>${L[i]}<button class="quiet" data-add="${k}">追加</button></h2>${s[k].length ? '' : '<p class="none">見つかりませんでした</p>'}<ul>${s[k].map(x => { const T = `<div class="txt" contenteditable="plaintext-only" role="textbox" aria-label="${L[i]}" data-k="${k}" data-id="${esc(x.id)}">${esc(x.text)}</div>${at(x.at) || '<span></span>'}`; return k === 'todos' ? `<li class="todo${x.done ? ' done' : ''}"><input type="checkbox" aria-label="済んだ" data-c="${esc(x.id)}" ${x.done ? 'checked' : ''}>${T}<div class="sub"><label>担当<input data-f="who" data-id="${esc(x.id)}" value="${esc(x.who)}" placeholder="未定"></label><label>期限<input data-f="due" data-id="${esc(x.id)}" value="${esc(x.due)}" placeholder="未定"></label></div></li>` : `<li>${T}</li>`; }).join('')}</ul>`).join('') +
+    KEYS.map((k, i) => `<h2>${L[i]}<button class="quiet" data-add="${k}">追加</button></h2>${s[k].length ? '' : `<p class="none">見つかりませんでした。${i && n.segs.length ? '「全文」で発言を押すと、ここに入れられます。' : ''}</p>`}<ul>${s[k].map(x => { const T = `<div class="txt" contenteditable="plaintext-only" role="textbox" aria-label="${L[i]}" data-k="${k}" data-id="${esc(x.id)}">${esc(x.text)}</div>${at(x.at) || '<span></span>'}`; return k === 'todos' ? `<li class="todo${x.done ? ' done' : ''}"><input type="checkbox" aria-label="済んだ" data-c="${esc(x.id)}" ${x.done ? 'checked' : ''}>${T}<div class="sub"><label>担当<input data-f="who" data-id="${esc(x.id)}" value="${esc(x.who)}" placeholder="未定"></label><label>期限<input data-f="due" data-id="${esc(x.id)}" value="${esc(x.due)}" placeholder="未定"></label></div></li>` : `<li>${T}</li>`; }).join('')}</ul>`).join('') +
     (n.memos.length ? `<h2>メモ</h2><ul>${n.memos.map(m => `<li><div class="txt">${esc(m.text)}</div>${at(m.t)}</li>`).join('')}</ul>` : '') +
     '<p class="none" style="margin-top:24px">実際の発言から選んでいます。文を直すと保存され、空にすると消えます。</p>';
 }
@@ -248,7 +248,7 @@ $('sum').onclick = e => { const d = e.target.dataset, n = open; if (d.t) play(+d
   if (d.w) { tab = 'all'; tabs(); const g = n.segs.find(s => s.text.includes(d.w)); all(d.w); if (g) $('all').querySelector(`[data-i="${g.id}"]`)?.scrollIntoView({ block: 'center' }); } };
 
 const row = (n, g, i, w) => { const p = n.segs[i - 1], who = g.sp != null && (!p || p.sp !== g.sp); const text = w ? esc(g.text).split(esc(w)).join(`<mark>${esc(w)}</mark>`) : esc(g.text);
-  return `<div class="row${g.id === on ? ' on' : ''}" data-i="${esc(g.id)}">${who ? `<button class="who" data-who="${g.sp}"><i style="background:${HUE[g.sp % 8]}"></i>${esc(n.names[g.sp])}</button>` : ''}${editing === g.id ? `<textarea aria-label="発言を直す">${esc(g.text)}</textarea><div class="acts" style="padding:0"><button data-a="save">保存</button><button data-a="cancel">やめる</button></div>` : `<div class="say${g.star ? ' star' : ''}" role="button" tabindex="0"><time>${clock(g.a)}</time><span>${text}</span></div>${g.id === on ? `<div class="acts"><button data-a="edit">直す</button><button data-a="star">${g.star ? '重要を外す' : '重要にする'}</button>${n.state === 'done' ? '<button data-a="todo">ToDoに追加</button>' : ''}${g.sp != null ? '<button data-a="who">話者を変える</button>' : ''}</div>` : ''}`}</div>`; };
+  return `<div class="row${g.id === on ? ' on' : ''}" data-i="${esc(g.id)}">${who ? `<button class="who" data-who="${g.sp}"><i style="background:${HUE[g.sp % 8]}"></i>${esc(n.names[g.sp])}</button>` : ''}${editing === g.id ? `<textarea aria-label="発言を直す">${esc(g.text)}</textarea><div class="acts" style="padding:0"><button data-a="save">保存</button><button data-a="cancel">やめる</button></div>` : `<div class="say${g.star ? ' star' : ''}" role="button" tabindex="0"><time>${clock(g.a)}</time><span>${text}</span></div>${g.id === on ? `<div class="acts"><button data-a="edit">直す</button><button data-a="star">${g.star ? '重要を外す' : '重要にする'}</button>${n.state === 'done' ? KEYS.slice(1).map((k, i) => `<button data-a="put" data-k="${k}">${(KIND[n.kind] || KIND.会議)[i + 1].replace('・確認が必要なこと', '')}に入れる</button>`).join('') : ''}${g.sp != null ? '<button data-a="who">話者を変える</button>' : ''}</div>` : ''}`}</div>`; };
 function all(w) { const n = open; if (editing) return; $('all').innerHTML = n.segs.map((g, i) => row(n, g, i, w)).join('') || `<p class="none" style="margin-top:20px">${n.state === 'done' ? '声が見つかりませんでした。' : '文字になった発言から順に表示します。'}</p>`; }
 function paint(id) { const n = open, i = n.segs.findIndex(s => s.id === id), el = i >= 0 && $('all').querySelector(`[data-i="${CSS.escape(id)}"]`); if (el) el.outerHTML = row(n, n.segs[i], i); }
 function select(id) { if (on === id || editing) return; const o = on; on = id; if (o) paint(o); if (id) paint(id); }
@@ -261,7 +261,7 @@ $('all').onclick = e => {
   if (a === 'cancel') { editing = null; paint(g.id); }
   if (a === 'save') { const v = $('all').querySelector('textarea').value.trim(), old = g.text; editing = null; if (v && v !== old) { g.text = v; g.edited = true; if (!n.mine) { rebuild(n); sum(); } save(n); const d = Minutes.learn(old, v); if (d && !set.dict.some(x => x.from === d.from)) toast(`いつも「${d.from}」を「${d.to}」に直しますか`, '覚える', () => { set.dict.push(d); saveSet(); let c = 0; for (const s of n.segs) if (!s.edited) { const t = Minutes.applyWords(s.text, [d]); if (t !== s.text) { s.text = t; c++; } } if (!n.mine) rebuild(n); save(n); if (open === n) draw(); toast(c ? `ほかの${c}か所も直しました` : '覚えました'); }); } paint(g.id); }
   if (a === 'star') { if (g.star) n.stars = n.stars.filter(t => starred(n, t) !== g); else n.stars.push(g.a); g.star = !g.star; if (!n.mine) { rebuild(n); sum(); } save(n); paint(g.id); }
-  if (a === 'todo') { n.sum ??= Minutes.build(n); n.sum.todos.push({ id: Math.random().toString(36).slice(2, 9), text: Minutes.clean(g.text), at: g.a, who: '', due: Minutes.due(g.text), done: false }); own(n); sum(); toast('ToDoに追加しました'); }
+  if (a === 'put') { const k = e.target.dataset.k; n.sum ??= Minutes.build(n); if (n.sum[k].some(x => x.at === g.a && x.text === Minutes.clean(g.text))) return toast('もう入っています'); n.sum[k].push({ id: Math.random().toString(36).slice(2, 9), text: Minutes.clean(g.text), at: g.a, who: '', due: Minutes.due(g.text), done: false }); own(n); sum(); toast(e.target.textContent.replace('入れる', '入れました')); }
   if (a === 'who') dialog(`<h2>この発言の話者</h2><div class="opts">${Object.entries(n.names).map(([k, v]) => `<button data-s="${k}">${esc(v)}</button>`).join('')}<button data-s="new">新しい話者</button></div>`, (d, close) => d.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { let k = b.dataset.s; if (k === 'new') { k = Object.keys(n.names).length; n.names[k] = '話者' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[k % 26]; } g.sp = +k; if (!n.mine) rebuild(n); save(n); close(); draw(); }));
 };
 function rename(k) { const n = open; dialog(`<h2>話者の名前</h2><p>この議事録の全体に反映します。</p><input id="nm" value="${/^話者[A-Z]$/.test(n.names[k]) ? '' : esc(n.names[k])}" placeholder="${esc(n.names[k])}" aria-label="名前" autocomplete="off"><div class="opts"><button id="ok" class="main">決める</button></div>`, (d, close) => { const f = () => { const v = d.querySelector('#nm').value.trim(), old = n.names[k]; if (v && v !== old) { n.names[k] = v; if (!n.mine) rebuild(n); else for (const t of n.sum.todos) if (t.who === old) t.who = v; save(n); draw(); } close(); }; d.querySelector('#ok').onclick = f; d.querySelector('#nm').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) f(); }; }); }
@@ -329,7 +329,7 @@ function restore(n) {
   for (const [k, v] of Object.entries(n.names || {})) if (/^\d+$/.test(k)) m.names[k] = str(v);
   m.segs = n.segs.map(s => ({ id: str(s?.id) || rid(), a: num(s?.a) || 0, b: num(s?.b) || 0, text: str(s?.text), raw: str(s?.raw ?? s?.text), sp: num(s?.sp), star: !!s?.star, edited: !!s?.edited, toks: arr(s?.toks).filter(k => Array.isArray(k)).map(k => [str(k[0]), num(k[1]) || 0]) }));
   for (const s of m.segs) if (s.sp != null) m.names[s.sp] ??= '話者' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[s.sp % 26];
-  if (n.sum) m.sum = { v: n.sum.v === 2 ? 2 : 1, flow: arr(n.sum.flow).map(x => ({ at: num(x?.at) || 0, words: arr(x?.words).map(str), text: str(x?.text) })), words: arr(n.sum.words).map(str), ...Object.fromEntries(KEYS.map(k => [k, arr(n.sum[k]).map(item)])) }; else rebuild(m);
+  if (n.sum) m.sum = { v: +n.sum.v || 1, flow: arr(n.sum.flow).map(x => ({ at: num(x?.at) || 0, words: arr(x?.words).map(str), text: str(x?.text) })), words: arr(n.sum.words).map(str), ...Object.fromEntries(KEYS.map(k => [k, arr(n.sum[k]).map(item)])) }; else rebuild(m);
   renew(m); return m;
 }
 async function settings() {
@@ -338,7 +338,7 @@ async function settings() {
   dialog(`<h2>設定</h2><h3>文字起こしの精度</h3><label class="ck"><input type="radio" name="m" value="light" ${model() === 'light' ? 'checked' : ''}><span><b>標準</b>（約${self.claude ? 240 : 200}MB）<br>スマホ向け。速くて軽い</span></label><label class="ck" ${hi ? '' : 'hidden'}><input type="radio" name="m" value="accurate" ${model() === 'accurate' ? 'checked' : ''}><span><b>高精度</b>（約520MB）<br>パソコン向け。誤りが減る。iPhoneではメモリ不足で動かないことがあります</span></label>
   <h3>話者</h3><label class="ck"><input id="sp" type="checkbox" ${set.split ? 'checked' : ''}><span>終わったら自動で話者を分ける</span></label>
   <h3>言葉の登録</h3><p>人名や専門用語の間違いを、いつも自動で直します。</p><div id="dc"></div><button id="da" class="quiet">言葉を追加</button>
-  <h3>控えと移行</h3><p>文字とまとめをファイルに保存します（音声は含みません）。</p><div class="opts"><button id="bk">控えを保存</button><button id="rs">控えから戻す</button><input id="rf" type="file" accept=".json,application/json" hidden><button data-x class="main">閉じる</button></div><p>${e?.usage ? `使用中の容量 約${Math.round(e.usage / 1e6)}MB。` : ''}データはこのブラウザの中だけにあります。閲覧データを消すと議事録も消えるため、控えを残してください。</p>`, (d, close) => {
+  <h3>控えと移行</h3><p>文字とまとめをファイルに保存します（音声は含みません）。</p><div class="opts"><button id="bk">控えを保存</button><button id="rs">控えから戻す</button><input id="rf" type="file" accept=".json,application/json" hidden><button data-x class="main">閉じる</button></div><p>${e?.usage ? `使用中の容量 約${Math.round(e.usage / 1e6)}MB。` : ''}データはこのブラウザの中だけにあります。閲覧データを消すと議事録も消えるため、控えを残してください。</p><p>アプリの版: ${esc(await version() || '不明')}</p>`, (d, close) => {
     const Q = s => d.querySelector(s), dc = () => { Q('#dc').innerHTML = set.dict.map((x, i) => `<div class="dict"><input data-i="${i}" data-f="from" value="${esc(x.from)}" placeholder="間違い" aria-label="間違い"><span>→</span><input data-i="${i}" data-f="to" value="${esc(x.to)}" placeholder="正しい" aria-label="正しい"><button data-r="${i}">消す</button></div>`).join(''); };
     dc(); Q('#dc').oninput = e => { const t = e.target.dataset; set.dict[t.i][t.f] = e.target.value.trim(); saveSet(); }; Q('#dc').onclick = e => { if (e.target.dataset.r) { set.dict.splice(+e.target.dataset.r, 1); saveSet(); dc(); } };
     Q('#da').onclick = () => { set.dict.push({ from: '', to: '' }); dc(); [...d.querySelectorAll('[data-f=from]')].pop().focus(); };
@@ -352,6 +352,17 @@ async function settings() {
 }
 $('openSet').onclick = settings;
 $('howto').onclick = () => dialog(`<h2>使い方</h2><h3>録音</h3><p>スマホを話す人の近くに置き、画面を開いたままにしてください。画面を消したり別のアプリに移ったりすると、録音が止まることがあります。長い会議は充電しながら録るか、標準の録音アプリで録って「音声ファイル」から入れる方法が確実です。何時間でも扱えます。</p><h3>確かめる・直す</h3><p>全文の文に触れると、その箇所の音が流れます。「直す」で書き直すと、同じ間違いを次から自動で直せます。</p><h3>データの扱い</h3><p>音声も文字も外部へ送りません。${self.claude ? '' : '一度準備が済めば、機内モードでも使えます。'}</p><h3>録音の前に</h3><p>参加者に録音することを伝え、同意を得てください。</p><div class="opts"><button data-x class="main">閉じる</button></div>`);
+
+/* ---- 更新: 録音も文字起こしもしていないときに、自動で新しい版へ切り替える ---- */
+const calm = () => !live && !importing && !pumping && !editing && !document.querySelector('dialog[open]') && !document.activeElement?.isContentEditable && !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName);
+async function update() {
+  const sw = navigator.serviceWorker; let had = !!sw.controller, turn = false;
+  sw.addEventListener('controllerchange', () => { if (had) turn = true; had = true; });
+  const r = await sw.register('sw.js').catch(() => null); if (!r) return;
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update().catch(() => {}); });
+  setInterval(() => { if (!calm()) return; if (turn) { turn = false; location.reload(); } else if (r.waiting && owner && had) r.waiting.postMessage('go'); }, 1500);
+}
+const version = async () => { try { return (await caches.keys()).filter(k => k.startsWith('gijiroku-app-')).map(k => k.slice(13, 19)).join(' / '); } catch { return ''; } };
 
 /* ---- 画面の切り替えと起動 ---- */
 function route() {
@@ -371,6 +382,6 @@ addEventListener('hashchange', route); addEventListener('beforeunload', e => { i
     if (owner) { const ids = new Set(notes.map(n => n.id)), lost = new Set(); for (const k of await tx('audio', 'readonly', s => s.getAllKeys())) if (!ids.has(k[0])) lost.add(k[0]); for (const id of lost) await tx('audio', 'readwrite', s => s.delete(range(id))); }
   } catch (e) { console.warn(e); $('notice').innerHTML = '<div class="card"><p>このブラウザではデータを保存できません。プライベートブラウズを解除して開き直してください。</p></div>'; $('go').disabled = $('imp').disabled = true; return; }
   route(); if (notes.some(n => n.state === 'todo' || n.want != null)) pump();
-  if (!self.claude && 'serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (!self.claude && 'serviceWorker' in navigator && isSecureContext) update();
 })();
 }
