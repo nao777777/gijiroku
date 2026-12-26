@@ -139,6 +139,12 @@ function status() {
 function retry() { failMsg = ''; drop(); cur = null; engine(); pump(); }
 
 /* ---- 録音 ---- */
+// 声が遠い・周りがうるさいと誤りが増えるため、録音中に気付けるようにする（1回の録音で2度まで）
+let heard = [], told = 0;
+function near(v) {
+  heard.push(v); if (heard.length < 300) return; const s = heard.sort((a, b) => a - b), hi = s[270], lo = s[45]; heard = []; if (told > 1 || hi < .01) return;
+  const m = hi < .05 ? '声が小さめです。スマホを話す人に近づけると、誤字が減ります' : hi / Math.max(lo, 1e-4) < 4 ? '周りの音が大きめです。スマホを話す人に近づけると、誤字が減ります' : ''; if (m) { told++; toast(m, null, null, 7000); }
+}
 let ctx, node, stream, lock, chain, peaks = [], got = 0, paused = false, lost = 0;
 const blank = (at, title) => ({ id: 'n' + at + Math.random().toString(36).slice(2, 6), at, title, named: false, sec: 0, chunks: 0, state: 'recording', segs: [], names: {}, memos: [], stars: [], kind: set.kind || '会議', sum: null });
 async function start() { if (live || start.on) return; start.on = true; try { await begin(); } finally { start.on = false; } }
@@ -153,9 +159,9 @@ async function begin() {
     const now = Date.now(); live = blank(now, when(now) + 'の録音'); notes.unshift(live); stopSplit('later'); await save(live);
     node = new AudioWorkletNode(ctx, 'rec', { numberOfOutputs: 1 }); ctx.createMediaStreamSource(stream).connect(node); node.connect(ctx.destination);
   } catch (e) { stream.getTracks().forEach(t => t.stop()); ctx.close().catch(() => {}); if (live) { const { id } = live; live = null; notes = notes.filter(n => n.id !== id); tx('notes', 'readwrite', s => s.delete(id)); } console.warn(e); return toast('録音を始められませんでした。もう一度お試しください'); }
-  got = 0; paused = false; peaks = []; chain = Promise.resolve(); lost = 0; let ended, quiet = 0; const n = live, say = $('recState'), usual = () => paused ? '一時停止中' : '録音中', fin = new Promise(r => ended = r);
+  got = 0; paused = false; peaks = []; heard = []; told = 0; chain = Promise.resolve(); lost = 0; let ended, quiet = 0; const n = live, say = $('recState'), usual = () => paused ? '一時停止中' : '録音中', fin = new Promise(r => ended = r);
   node.port.onmessage = ({ data: d }) => {
-    if (d.level != null) { quiet = d.level || paused ? 0 : quiet + 1; if (quiet === 60) say.textContent = '音が入っていません。マイクを確認してください'; if (d.level && /^音が/.test(say.textContent)) say.textContent = usual(); peaks.push(d.level); if (peaks.length > 90) peaks.shift(); live && (live.sec = (got + d.extra) / 16000); tick(); }
+    if (d.level != null) { quiet = d.level || paused ? 0 : quiet + 1; if (quiet === 60) say.textContent = '音が入っていません。マイクを確認してください'; if (d.level && /^音が/.test(say.textContent)) say.textContent = usual(); if (!paused) near(d.level); peaks.push(d.level); if (peaks.length > 90) peaks.shift(); live && (live.sec = (got + d.extra) / 16000); tick(); }
     if (d.pcm) { const i = got / CH; got += d.pcm.length; chain = chain.then(() => d.pcm.length && tx('audio', 'readwrite', s => s.put(d.pcm, [n.id, Math.floor(i)]))).then(() => { if (d.pcm.length) n.chunks = Math.floor(i) + 1; pump(); }).catch(() => { if (live === n && !stop.on) { stop(); dialog('<h2>録音を止めました</h2><p>端末の空き容量が足りません。ここまでの録音は保存しました。</p><p>不要な議事録の音声を消すと、空きが増えます。</p><div class="opts"><button data-x class="main">閉じる</button></div>'); } }); if (d.end) { n.sec = got / 16000; ended(chain); } }
   };
   start.fin = fin; stream.getTracks()[0].onended = () => { if (live) { toast('マイクが切れたため、ここまでを保存しました', null, null, 6000); stop(); } };

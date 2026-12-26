@@ -157,7 +157,10 @@ function merge(voices, count) {
 }
 
 // 正しい形がすでに入っている箇所は、二重に直さない（「機械」→「機械学習」など）
-const applyWords = (t, dict) => dict.reduce((s, d) => { if (!d.from || d.from === d.to) return s; const fix = x => x.split(d.from).join(d.to); return d.to.includes(d.from) ? s.split(d.to).map(fix).join(d.to) : fix(s); }, t);
+// ひらがなのまま残りやすい仕事の言葉を漢字にする。ほかの意味に取れる言葉は入れない
+const PLAIN = 'かくにん=確認 れんらく=連絡 じゅんび=準備 しりょう=資料 けいやく=契約 みつもり=見積もり しゃしん=写真 べんとう=弁当 ちゅうもん=注文 ちゅう文=注文 じっし=実施 かいさい=開催 さくせい=作成 へんこう=変更 ついか=追加 ていしゅつ=提出 せいきゅうしょ=請求書 りょうしゅうしょ=領収書 すけじゅーる=スケジュール ようぼう=要望 しめきり=締め切り らいしゅう=来週 らいげつ=来月 こんしゅう=今週 あんけーと=アンケート すず木=鈴木 す木さん=鈴木さん さ藤さん=佐藤さん 佐とう=佐藤 高はし=高橋 たか橋=高橋 わた辺=渡辺 おくって=送って おくり=送り わたしの=私の わたしが=私が わたしは=私は'.split(' ').map(x => x.split('='));
+const plain = t => /[ぁ-ん]{3}|[ぁ-ん][木藤橋辺文]|佐と|高は/.test(t) ? PLAIN.reduce((s, [a, b]) => s.replace(new RegExp(/^おく/.test(a) ? `(?<=[をでに、。]|^)${a}` : a, 'g'), b), t) : t;
+const applyWords = (t, dict) => dict.reduce((s, d) => { if (!d.from || d.from === d.to) return s; const fix = x => x.split(d.from).join(d.to); return d.to.includes(d.from) ? s.split(d.to).map(fix).join(d.to) : fix(s); }, plain(t));
 // 直した部分だけを取り出す（「機会」→「機械」など）。広すぎる変更は覚えない
 function learn(a, b) {
   let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++;

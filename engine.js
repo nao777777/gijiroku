@@ -123,6 +123,14 @@ function listen(x) {
   const r = rec.getResult(s); s.free(); r.pairs = (r.tokens || []).map((k, i) => [k, r.timestamps?.[i] || 0]); return r;
 }
 // 声があるのに文字が無い区間を見つけ、そこだけ聞き直す（高精度モデルの抜け対策）
+// 雑音除去で無音になった録音は、高精度モデルが言葉を抜かしたり、ひらがなに崩したりする。ごく小さな雑音を敷いて防ぐ
+function floor(x) {
+  let peak = 0; for (const v of x) peak = Math.max(peak, Math.abs(v)); const g = peak > .001 && peak < .5 ? Math.min(.6 / peak, 12) : 1, F = 320, e = [];
+  for (let i = 0; i + F <= x.length; i += F) { let s = 0; for (let k = i; k < i + F; k++) s += x[k] * x[k]; e.push(s / F); } e.sort((a, b) => a - b);
+  const low = g * g * (e[e.length * .1 | 0] || 0), sd = .006; if (low > .0015 ** 2) return x;   // もともと自然な雑音がある録音には足さない
+  let r = 12345; const u = () => (r = (r * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff, y = new Float32Array(x.length);
+  for (let i = 0; i < x.length; i++) y[i] = x[i] * g + sd * Math.sqrt(-2 * Math.log(u() + 1e-9)) * Math.cos(6.283185 * u()); return y;
+}
 function careful(x, depth = 0) {
   const T = listen(x).pairs, D = x.length / SR; if (depth > 1) return T;
   const F = 320, fr = new Float32Array(x.length / F | 0); for (let i = 0; i < fr.length; i++) { let e = 0; for (let k = i * F; k < (i + 1) * F; k++) e += x[k] * x[k]; fr[i] = Math.sqrt(e / F); }
@@ -149,7 +157,7 @@ function decode(start, n) {
   const x = hist.slice(a - histAt, b - histAt);
   let text, pairs;
   if (model === 'light') { const r = listen(x); text = tidy(r.text || ''); pairs = r.pairs; }
-  else { pairs = pauses(careful(x)); text = tidy(pairs.map(k => k[0]).join('').replace(/▁/g, ' ')); }
+  else { pairs = pauses(careful(floor(x))); text = tidy(pairs.map(k => k[0]).join('').replace(/▁/g, ' ')); }
   if (junk(text, n / SR)) return;
   const toks = pairs.map(([k, t]) => [k.replace(/[▁]/g, ' ').replace(/<\|[^|]*\|>/g, ''), +(base + a / SR + t).toFixed(2)]).filter(k => k[0]);
   postMessage({ type: 'segment', seg: { a: +(base + start / SR).toFixed(2), b: +(base + (start + n) / SR).toFixed(2), text, toks } });
