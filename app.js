@@ -63,7 +63,7 @@ async function pump() {
 }
 function addSeg(g) {
   const n = cur;
-  g.id = n.id + '-' + (g.a * 100 | 0); g.raw = g.text; g.text = Minutes.applyWords(g.text, set.dict); g.sp = null; n.segs.push(g); mark(n);
+  g.id = n.id + '-' + (g.a * 100 | 0); g.raw = g.text; g.text = Minutes.punct(Minutes.applyWords(g.text, set.dict)); g.sp = null; n.segs.push(g); mark(n);
   if (!(Date.now() - n.kept < 6000)) { n.kept = Date.now(); save(n); }
   if (n === live) { const L = $('live'); stars(); const end = L.scrollHeight - L.scrollTop - L.clientHeight < 90; L.querySelector('.hint')?.remove(); L.insertAdjacentHTML('beforeend', `<p data-i="${g.id}"${g.star ? ' class="s"' : ''}>${esc(g.text)}</p>`); if (L.children.length > 150) L.firstChild.remove(); if (end) L.scrollTop = 1e9; }
   else if (n === open) { if (n.segs.length === 1) all(); else $('all').insertAdjacentHTML('beforeend', row(n, g, n.segs.length - 1)); }
@@ -74,6 +74,13 @@ const mark = n => { for (const g of n.segs) g.star = false; for (const t of n.st
 const stars = () => { for (const p of $('live').querySelectorAll('[data-i]')) p.classList.toggle('s', !!live.segs.find(g => g.id === p.dataset.i)?.star); };
 const settle = n => { const a = document.activeElement; if (n === open && a && $('sum').contains(a)) a.blur(); };        // 入力中の文を先に保存する
 const rebuild = n => { n.sum = Minutes.build(n); n.mine = false; if (!n.named) { const w = n.sum.words; if (w.length > 1) n.title = `${w[0]}・${w[1]}`; } };
+// 前の版で作ったまとめを、新しい判定で作り直す。手で直した内容は残し、空の項目だけを補う
+function renew(n) {
+  if (n.state !== 'done' || !n.sum || n.sum.v === 2) return false;
+  if (!n.mine) { rebuild(n); return true; }
+  const s = Minutes.build(n); for (const k of ['decisions', 'todos', 'open']) if (!n.sum[k].length) n.sum[k] = s[k].filter(x => !KEYS.some(j => n.sum[j].some(y => y.text === x.text)));
+  n.sum.v = 2; return true;
+}
 async function finish(n) {
   mark(n); rebuild(n); n.state = 'done'; delete n.cut; delete n.kept; await save(n);
   if (n === open) { if (n.segs.length && !editing && !on) tab = 'sum'; draw(); toast(n.segs.length ? '文字起こしが終わりました' : '声が見つかりませんでした'); }
@@ -322,8 +329,8 @@ function restore(n) {
   for (const [k, v] of Object.entries(n.names || {})) if (/^\d+$/.test(k)) m.names[k] = str(v);
   m.segs = n.segs.map(s => ({ id: str(s?.id) || rid(), a: num(s?.a) || 0, b: num(s?.b) || 0, text: str(s?.text), raw: str(s?.raw ?? s?.text), sp: num(s?.sp), star: !!s?.star, edited: !!s?.edited, toks: arr(s?.toks).filter(k => Array.isArray(k)).map(k => [str(k[0]), num(k[1]) || 0]) }));
   for (const s of m.segs) if (s.sp != null) m.names[s.sp] ??= '話者' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[s.sp % 26];
-  if (n.sum) m.sum = { flow: arr(n.sum.flow).map(x => ({ at: num(x?.at) || 0, words: arr(x?.words).map(str), text: str(x?.text) })), words: arr(n.sum.words).map(str), ...Object.fromEntries(KEYS.map(k => [k, arr(n.sum[k]).map(item)])) }; else rebuild(m);
-  return m;
+  if (n.sum) m.sum = { v: n.sum.v === 2 ? 2 : 1, flow: arr(n.sum.flow).map(x => ({ at: num(x?.at) || 0, words: arr(x?.words).map(str), text: str(x?.text) })), words: arr(n.sum.words).map(str), ...Object.fromEntries(KEYS.map(k => [k, arr(n.sum[k]).map(item)])) }; else rebuild(m);
+  renew(m); return m;
 }
 async function settings() {
   const hi = await fetch('models/manifest.json').then(r => r.json()).then(j => !!j.accurate).catch(() => true);
@@ -360,6 +367,7 @@ addEventListener('hashchange', route); addEventListener('beforeunload', e => { i
     notes = await tx('notes', 'readonly', s => s.getAll()); Object.assign(set, await tx('set', 'readonly', s => s.get('main')));
     if (owner) for (const n of notes) { delete n.busy; if (n.state === 'recording') { const ks = await tx('audio', 'readonly', s => s.getAllKeys(range(n.id))); n.chunks = ks.length ? ks[ks.length - 1][1] + 1 : 0; n.sec = n.chunks * 2; if (n.chunks) { n.state = 'todo'; rest++; await save(n); } else { await tx('notes', 'readwrite', s => s.delete(n.id)); n.gone = 1; } } }
     notes = notes.filter(n => !n.gone);
+    if (owner) for (const n of notes) if (renew(n)) await save(n);
     if (owner) { const ids = new Set(notes.map(n => n.id)), lost = new Set(); for (const k of await tx('audio', 'readonly', s => s.getAllKeys())) if (!ids.has(k[0])) lost.add(k[0]); for (const id of lost) await tx('audio', 'readwrite', s => s.delete(range(id))); }
   } catch (e) { console.warn(e); $('notice').innerHTML = '<div class="card"><p>このブラウザではデータを保存できません。プライベートブラウズを解除して開き直してください。</p></div>'; $('go').disabled = $('imp').disabled = true; return; }
   route(); if (notes.some(n => n.state === 'todo' || n.want != null)) pump();

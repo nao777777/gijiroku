@@ -95,7 +95,8 @@ async function loadAsr(which) {
     ? { senseVoice: { model: '/model.int8.onnx', language: 'ja', useInverseTextNormalization: 1 } }
     : { nemoCtc: { model: '/model.int8.onnx' } };
   rec = new OfflineRecognizer({ featConfig: { sampleRate: SR, featureDim: 80 }, modelConfig: { ...m, tokens: '/tokens.txt', numThreads: 1, debug: 0, provider: 'cpu' }, decodingMethod: 'greedy_search' }, M);
-  if (!vad) vad = createVad(M, { sileroVad: { model: '/vad.onnx', threshold: .2, minSilenceDuration: .6, minSpeechDuration: .2, maxSpeechDuration: 18, windowSize: 512 }, tenVad: { model: '' }, sampleRate: SR, numThreads: 1, provider: 'cpu', debug: 0, bufferSizeInSeconds: 60 });
+  // 高精度モデルは長い音声を一度に渡すと途中の言葉を抜かすため、短めに区切る
+  if (!vad) vad = createVad(M, { sileroVad: { model: '/vad.onnx', threshold: .2, minSilenceDuration: which === 'light' ? .6 : .3, minSpeechDuration: .2, maxSpeechDuration: which === 'light' ? 18 : 8, windowSize: 512 }, tenVad: { model: '' }, sampleRate: SR, numThreads: 1, provider: 'cpu', debug: 0, bufferSizeInSeconds: 60 });
   drop('model.int8.onnx', 'vad.onnx');
   model = which;
 }
@@ -115,16 +116,36 @@ function junk(t, sec) {
 }
 
 let hist = new Float32Array(0), histAt = 0, base = 0;       // 発話の頭切れを防ぐため、直前の音も渡す
-function decode(start, n) {
-  const pad = SR * .4 | 0, a = Math.max(histAt, start - pad), b = Math.min(histAt + hist.length, start + n + pad);
-  const x = hist.slice(a - histAt, b - histAt);
+function listen(x) {
   let peak = 0; for (const v of x) peak = Math.max(peak, Math.abs(v));
-  if (peak > .001 && peak < .5) { const g = Math.min(.6 / peak, 12); for (let i = 0; i < x.length; i++) x[i] *= g; }   // 遠い声を持ち上げる
+  if (peak > .001 && peak < .5) { const g = Math.min(.6 / peak, 12); x = x.map(v => v * g); }   // 遠い声を持ち上げる
   const s = rec.createStream(); s.acceptWaveform(SR, x); rec.decode(s);
-  const r = rec.getResult(s); s.free();
-  const text = tidy(r.text || '');
+  const r = rec.getResult(s); s.free(); r.pairs = (r.tokens || []).map((k, i) => [k, r.timestamps?.[i] || 0]); return r;
+}
+// 声があるのに文字が無い区間を見つけ、そこだけ聞き直す（高精度モデルの抜け対策）
+function careful(x, depth = 0) {
+  const T = listen(x).pairs, D = x.length / SR; if (depth > 1) return T;
+  const F = 320, fr = new Float32Array(x.length / F | 0); for (let i = 0; i < fr.length; i++) { let e = 0; for (let k = i * F; k < (i + 1) * F; k++) e += x[k] * x[k]; fr[i] = Math.sqrt(e / F); }
+  const o = fr.slice().sort(), q = p => o[Math.min(o.length - 1, o.length * p | 0)] || 0, lev = Math.max(q(.9) * .18, q(.1) * 2.2);
+  const voiced = (a, b) => { let c = 0; for (let i = Math.max(0, a * 50 | 0); i < Math.min(fr.length, b * 50); i++) if (fr[i] > lev) c++; return c / 50; };
+  const out = [], m = [0, ...T.map(t => t[1]), D];
+  for (let k = 0; k < m.length - 1; k++) {
+    const a = m[k], b = m[k + 1]; if (k) out.push(T[k - 1]);
+    const v = voiced(a + (k ? .25 : 0), b); if (!(T.length ? b - a > .9 && v > .5 : v > .4 && depth === 0 && D > 2)) continue;
+    const s = k ? a + .12 : 0, e = Math.min(D, b + .05); let cuts = [[s, e]];
+    if (!T.length || e - s > 7) { let h = (s + e) / 2, low = Infinity, best = h; for (let i = Math.max(0, (h - 1) * 50 | 0); i < Math.min(fr.length, (h + 1) * 50); i++) if (fr[i] < low) { low = fr[i]; best = i / 50; } cuts = [[s, best], [best, e]]; }
+    for (const [c, d] of cuts) { const p = x.subarray(c * SR | 0, d * SR | 0), y = new Float32Array(p.length + 6400); y.set(p, 3200); for (const [t, u] of careful(y, depth + 1)) out.push([t, Math.max(c, u + c - .2)]); }
+  }
+  return out;
+}
+function decode(start, n) {
+  const pad = SR * (model === 'light' ? .4 : .2) | 0, a = Math.max(histAt, start - pad), b = Math.min(histAt + hist.length, start + n + pad);
+  const x = hist.slice(a - histAt, b - histAt);
+  let text, pairs;
+  if (model === 'light') { const r = listen(x); text = tidy(r.text || ''); pairs = r.pairs; }
+  else { pairs = careful(x); text = tidy(pairs.map(k => k[0]).join('').replace(/▁/g, ' ')); }
   if (junk(text, n / SR)) return;
-  const toks = (r.tokens || []).map((k, i) => [k.replace(/[▁]/g, ' ').replace(/<\|[^|]*\|>/g, ''), +(base + a / SR + (r.timestamps?.[i] || 0)).toFixed(2)]).filter(k => k[0]);
+  const toks = pairs.map(([k, t]) => [k.replace(/[▁]/g, ' ').replace(/<\|[^|]*\|>/g, ''), +(base + a / SR + t).toFixed(2)]).filter(k => k[0]);
   postMessage({ type: 'segment', seg: { a: +(base + start / SR).toFixed(2), b: +(base + (start + n) / SR).toFixed(2), text, toks } });
 }
 function drain() { while (!vad.isEmpty()) { const f = vad.front(); vad.pop(); decode(f.start, f.samples.length); } }
