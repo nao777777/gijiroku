@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id), CH = 32000;          // 1かたま�
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const clock = s => { s = Math.max(0, s | 0); const h = s / 3600 | 0, m = (s / 60 | 0) % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
 const when = t => new Date(t).toLocaleString('ja-JP', { month: 'long', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' });
-const HUE = ['#00a86b', '#e0264f', '#2f6fed', '#d98200', '#8a4fd0', '#0a9bb5', '#8a7a00', '#c2489b'];
+const HUE = ['#007a4d', '#c91f47', '#2563d9', '#a35c00', '#7a42c2', '#077a90', '#736600', '#ad3a88'];   // 白い文字が読める濃さ
 const KIND = { 会議: ['要点', '決定事項', 'ToDo', '保留・確認が必要なこと'], 商談: ['要点', '合意したこと', '宿題・次の動き', '懸念・確認が必要なこと'], 面談: ['話した内容', '決めたこと', '次までに行うこと', '気になる点'], 講義: ['大事な点', '結論', '課題・やること', '疑問・要確認'] };
 
 /* ---- 保存（この端末のブラウザの中だけ） ---- */
@@ -17,6 +17,7 @@ let notes = [], set = { model: '', split: true, dict: [], ready: {} };
 const saveSet = () => tx('set', 'readwrite', s => s.put(set, 'main'));
 
 /* ---- 小さな部品 ---- */
+const icon = n => `<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 let tt; function toast(msg, label, fn, ms = 3200) { const t = $('toast'); t.innerHTML = `<span>${esc(msg)}</span>${label ? `<button>${esc(label)}</button>` : ''}`; if (label) t.lastChild.onclick = () => { t.classList.remove('on'); fn(); }; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), label ? 8000 : ms); }
 function dialog(html, bind) { const d = $('dlg'); if (d.open) d.close(); d.innerHTML = html; d.onclick = e => { if (e.target === d) d.close(); }; d.querySelectorAll('[data-x]').forEach(b => b.onclick = () => d.close()); bind?.(d, () => d.close()); d.showModal(); }
 const ask = (title, body, yes, bad) => new Promise(ok => dialog(`<h2>${esc(title)}</h2><p>${esc(body)}</p><div class="opts"><button id="yes" class="${bad ? 'bad' : 'main'}">${esc(yes)}</button><button data-x>やめる</button></div>`, (d, close) => { let v = false; d.querySelector('#yes').onclick = () => { v = true; close(); }; const end = () => { if (d.open) return; d.removeEventListener('close', end); ok(v); }; d.addEventListener('close', end); }));      // 直前の画面を閉じた合図は無視する
@@ -159,7 +160,7 @@ async function begin() {
   };
   start.fin = fin; stream.getTracks()[0].onended = () => { if (live) { toast('マイクが切れたため、ここまでを保存しました', null, null, 6000); stop(); } };
   $('live').innerHTML = `<p class="hint">話すと、少し遅れてここに文字が出ます。${!self.claude && self.isSecureContext && 'wakeLock' in navigator ? '' : '<b>画面が消えると録音が止まります。スマホの設定で、画面が消えるまでの時間を長くしてください。</b>'}録音中はこの画面を開いたままにしてください。</p>`;
-  $('memo').value = ''; $('pause').textContent = '一時停止'; $('pause').classList.remove('on'); $('recState').textContent = '録音中'; document.querySelector('.stage').className = 'stage';
+  $('memo').value = ''; $('pause').innerHTML = icon('pause') + '一時停止'; $('pause').classList.remove('on'); $('recState').textContent = '録音中'; document.querySelector('.stage').className = 'stage';
   show('rec'); tick(); awake(); if (room < 4) toast(`空き容量で録音できるのは約${Math.max(0, room).toFixed(1)}時間です`, null, null, 7000);
   ctx.onstatechange = () => { if (!live || paused) return; const on = ctx?.state === 'running'; $('recState').textContent = on ? '録音中' : '録音が止まっています。画面に触れると再開します'; document.querySelector('.stage').classList.toggle('off', !on); }; navigator.storage?.persist?.().catch(() => {}); pump();
 }
@@ -186,7 +187,7 @@ async function stop() {
   n.sec = Math.min(n.sec, n.chunks * 2); n.state = 'todo'; live = null; stop.on = false; await save(n).catch(() => {}); location.hash = n.id; pump();
 }
 $('stop').onclick = stop;
-$('pause').onclick = () => { paused = !paused; if (!paused && ctx.state !== 'running') ctx.resume().catch(() => {}); node.port.postMessage(paused ? 'pause' : 'resume'); $('pause').textContent = paused ? '再開' : '一時停止'; $('pause').classList.toggle('on', paused); $('recState').textContent = paused ? '一時停止中' : '録音中'; document.querySelector('.stage').classList.toggle('off', paused); };
+$('pause').onclick = () => { paused = !paused; if (!paused && ctx.state !== 'running') ctx.resume().catch(() => {}); node.port.postMessage(paused ? 'pause' : 'resume'); $('pause').innerHTML = paused ? icon('play') + '再開' : icon('pause') + '一時停止'; $('pause').classList.toggle('on', paused); $('recState').textContent = paused ? '一時停止中' : '録音中'; document.querySelector('.stage').classList.toggle('off', paused); };
 $('star').onclick = () => { if (!live) return; live.stars.push(live.sec); mark(live); stars(); save(live); toast('重要な箇所として印を付けました', null, null, 1500); };
 const memo = () => { const v = $('memo').value.trim(); if (!v || !live) return; live.memos.push({ t: live.sec, text: v }); save(live); $('memo').value = ''; toast('メモを残しました', null, null, 1500); };
 $('memoAdd').onclick = memo; $('memo').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) memo(); };
@@ -213,9 +214,10 @@ $('file').onchange = async e => {
 const hit = (s, q) => { const i = s.toLowerCase().indexOf(q.toLowerCase()); return i < 0 ? null : esc(s.slice(Math.max(0, i - 18), i)) + '<mark>' + esc(s.slice(i, i + q.length)) + '</mark>' + esc(s.slice(i + q.length, i + q.length + 50)); };
 function list() {
   const q = $('q').value.trim(), L = $('list'); notes.sort((a, b) => b.at - a.at);
-  const rows = notes.filter(n => n !== live).map(n => { const texts = [n.title, ...n.segs.map(s => s.text), ...n.memos.map(m => m.text), ...['points', 'decisions', 'todos', 'open'].flatMap(k => n.sum?.[k]?.map(x => x.text) || [])]; const f = q && texts.map(t => hit(t, q)).find(Boolean); if (q && !f) return ''; const left = n.sum?.todos.filter(t => !t.done).length;
-    return `<li><button data-id="${esc(n.id)}"><b>${esc(n.title)}</b><small>${esc(when(n.at))}　${clock(n.sec)}${n.state !== 'done' ? '　文字起こし待ち' : left ? `　ToDo ${left}件` : ''}</small>${f ? `<p>${f}</p>` : n.sum?.decisions[0] || n.sum?.points[0] ? `<p>${esc((n.sum.decisions[0] || n.sum.points[0]).text)}</p>` : ''}</button></li>`; }).join('');
-  L.innerHTML = rows || (q ? `<li class="none">「${esc(q)}」は見つかりませんでした</li>` : '<li class="empty"><h2>話すだけで、議事録ができます</h2><ol><li>下の丸いボタンで録音を始める</li><li>もう一度押して終える</li><li>文字起こしとまとめを確かめて、書き出す</li></ol></li>');
+  let day = ''; const now = new Date(), D = 864e5, days = t => Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / D), name = t => { const d = days(t), x = new Date(t); return d <= 0 ? '今日' : d === 1 ? '昨日' : d < 7 ? 'この1週間' : `${x.getFullYear() === now.getFullYear() ? '' : x.getFullYear() + '年'}${x.getMonth() + 1}月`; };
+  const rows = notes.filter(n => n !== live).map(n => { const texts = [n.title, ...n.segs.map(s => s.text), ...n.memos.map(m => m.text), ...['points', 'decisions', 'todos', 'open'].flatMap(k => n.sum?.[k]?.map(x => x.text) || [])]; const f = q && texts.map(t => hit(t, q)).find(Boolean); if (q && !f) return ''; const head = name(n.at) === day ? '' : `<li class="day">${day = name(n.at)}</li>`, c = n.sum || {}, tag = (k, t, v) => v ? `<span class="tag ${k}">${t} ${v}</span>` : '', left = n.sum?.todos.filter(t => !t.done).length;
+    return `${head}<li><button data-id="${esc(n.id)}"><b>${esc(n.title)}</b><small>${esc(when(n.at))}　${clock(n.sec)}</small>${f ? `<p>${f}</p>` : n.sum?.decisions[0] || n.sum?.points[0] ? `<p>${esc((n.sum.decisions[0] || n.sum.points[0]).text)}</p>` : ''}<span class="tags">${n.state !== 'done' ? '<span class="tag">文字起こし待ち</span>' : tag('decisions', '決定', c.decisions?.length) + tag('todos', 'ToDo', left) + tag('open', '保留', c.open?.length)}</span></button></li>`; }).join('');
+  L.innerHTML = rows || (q ? `<li class="none">「${esc(q)}」は見つかりませんでした</li>` : '<li class="empty"><h2>話すだけで、議事録ができます</h2><ol><li>' + icon('mic') + '下のボタンで録音を始める</li><li>' + icon('points') + '終えると、文字とまとめができる</li><li>' + icon('out') + '確かめて、書き出す</li></ol></li>');
   document.querySelector('.find').hidden = !notes.length;
 }
 $('list').onclick = e => { const b = e.target.closest('[data-id]'); if (b) location.hash = b.dataset.id; };
@@ -223,32 +225,34 @@ $('q').oninput = list; $('go').onclick = start;
 
 /* ---- 議事録 ---- */
 let open = null, tab = 'sum', on = null, editing = null, url = null;
-const at = t => t == null ? '' : `<button class="at" data-t="${t}" aria-label="${clock(t)}から聞く">▶ ${clock(t)}</button>`;
+const at = t => t == null ? '' : `<button class="at" data-t="${t}" aria-label="${clock(t)}から聞く">${icon('play')}${clock(t)}</button>`;
 function draw() {
   const n = open; if (!n) return; if (document.activeElement !== $('title')) $('title').value = n.title;
   const c = new Set(n.segs.map(s => s.sp).filter(s => s != null)).size; $('meta').textContent = `${when(n.at)}　${clock(n.sec)}${c ? `　${c}人` : ''}`; sum(); all(); status(); tabs();
 }
-function tabs() { for (const [b, s, k] of [['tSum', 'sum', 'sum'], ['tAll', 'all', 'all']]) { $(b).setAttribute('aria-selected', tab === k); $(s).hidden = tab !== k; } }
+function tabs() { for (const [b, s, k] of [['tSum', 'sum', 'sum'], ['tAll', 'all', 'all']]) { $(b).setAttribute('aria-selected', tab === k); $(b).tabIndex = tab === k ? 0 : -1; $(s).hidden = tab !== k; } }
 $('tSum').onclick = () => { tab = 'sum'; tabs(); }; $('tAll').onclick = () => { tab = 'all'; tabs(); };
+document.querySelector('.tabs').onkeydown = e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { const b = $(tab === 'sum' ? 'tAll' : 'tSum'); b.click(); b.focus(); } };
 const KEYS = ['points', 'decisions', 'todos', 'open'];
 function sum() {
   const n = open, s = n.sum, el = $('sum'); if (!s) { el.innerHTML = '<p class="none" style="margin-top:20px">文字起こしが終わると、ここに要点・決定事項・ToDoが並びます。</p>'; return; }
   const L = KIND[n.kind] || KIND.会議;
-  el.innerHTML = (s.words.length ? `<div class="chips">${s.words.map(w => `<button data-w="${esc(w)}">${esc(w)}</button>`).join('')}</div>` : '') +
-    (s.flow?.length ? `<h2>話題の流れ</h2><ul>${s.flow.map(x => `<li><div class="txt"><b>${esc(x.words.join('・') || '（話題語なし）')}</b><br>${esc(x.text)}</div>${at(x.at)}</li>`).join('')}</ul>` : '') +
-    KEYS.map((k, i) => `<h2>${L[i]}<button class="quiet" data-add="${k}">追加</button></h2>${s[k].length ? '' : `<p class="none">見つかりませんでした。${i && n.segs.length ? '「全文」で発言を押すと、ここに入れられます。' : ''}</p>`}<ul>${s[k].map(x => { const T = `<div class="txt" contenteditable="plaintext-only" role="textbox" aria-label="${L[i]}" data-k="${k}" data-id="${esc(x.id)}">${esc(x.text)}</div>${at(x.at) || '<span></span>'}`; return k === 'todos' ? `<li class="todo${x.done ? ' done' : ''}"><input type="checkbox" aria-label="済んだ" data-c="${esc(x.id)}" ${x.done ? 'checked' : ''}>${T}<div class="sub"><label>担当<input data-f="who" data-id="${esc(x.id)}" value="${esc(x.who)}" placeholder="未定"></label><label>期限<input data-f="due" data-id="${esc(x.id)}" value="${esc(x.due)}" placeholder="未定"></label></div></li>` : `<li>${T}</li>`; }).join('')}</ul>`).join('') +
-    (n.memos.length ? `<h2>メモ</h2><ul>${n.memos.map(m => `<li><div class="txt">${esc(m.text)}</div>${at(m.t)}</li>`).join('')}</ul>` : '') +
-    '<p class="none" style="margin-top:24px">実際の発言から選んでいます。文を直すと保存され、空にすると消えます。</p>';
+  const box = (k, t, body, c, add) => `<div class="sec ${k}" id="s-${k}"><h2>${icon(k)}<span>${t}</span>${c == null ? '' : `<small>${c}件</small>`}${add ? `<button class="quiet" data-add="${k}" aria-label="${t}に追加">${icon('add')}追加</button>` : ''}</h2>${body}</div>`;
+  el.innerHTML = `<div class="over">${KEYS.slice(1).map((k, i) => `<button class="${k}" data-go="${k}"><b>${s[k].length}</b><span>${L[i + 1].replace('・確認が必要なこと', '')}</span></button>`).join('')}</div>` +
+    KEYS.map((k, i) => box(k, L[i], `${s[k].length ? '' : `<p class="none">見つかりませんでした。${i && n.segs.length ? '「全文」で発言を押すと、ここに入れられます。' : ''}</p>`}<ul>${s[k].map(x => { const T = `<div class="txt" contenteditable="plaintext-only" role="textbox" aria-label="${L[i]}" data-k="${k}" data-id="${esc(x.id)}">${esc(x.text)}</div>${at(x.at) || '<span></span>'}`; return k === 'todos' ? `<li class="todo${x.done ? ' done' : ''}"><input type="checkbox" aria-label="済んだ" data-c="${esc(x.id)}" ${x.done ? 'checked' : ''}>${T}<div class="sub"><label>担当<input data-f="who" data-id="${esc(x.id)}" value="${esc(x.who)}" placeholder="未定"></label><label>期限<input data-f="due" data-id="${esc(x.id)}" value="${esc(x.due)}" placeholder="未定"></label></div></li>` : `<li>${T}</li>`; }).join('')}</ul>`, s[k].length, true)).join('') +
+    (n.memos.length ? box('memo', 'メモ', `<ul>${n.memos.map(m => `<li><div class="txt">${esc(m.text)}</div>${at(m.t)}</li>`).join('')}</ul>`, n.memos.length) : '') +
+    (s.flow?.length || s.words.length ? box('flow', '話題の流れ', (s.words.length ? `<div class="chips">${s.words.map(w => `<button data-w="${esc(w)}">${esc(w)}</button>`).join('')}</div>` : '') + `<ul>${(s.flow || []).map(x => `<li><div class="txt"><b>${esc(x.words.join('・') || '（話題語なし）')}</b><br>${esc(x.text)}</div>${at(x.at)}</li>`).join('')}</ul>`) : '') +
+    '<p class="none">実際の発言から選んでいます。文を直すと保存され、空にすると消えます。</p>';
 }
 const own = n => { n.mine = true; save(n); };
 $('sum').addEventListener('focusout', e => { const d = e.target.dataset, n = open; if (!n || !d) return; if (d.k) { const a = n.sum[d.k], x = a.find(y => y.id === d.id), v = e.target.innerText.trim(); if (!x || v === x.text) return; if (v) { x.text = v; own(n); } else { const i = a.indexOf(x), old = x; a.splice(i, 1); own(n); sum(); if (old.text) toast('1件消しました', '元に戻す', () => { a.splice(i, 0, old); own(n); if (open === n) sum(); }); } } if (d.f) { const x = n.sum.todos.find(y => y.id === d.id); if (x && x[d.f] !== e.target.value.trim()) { x[d.f] = e.target.value.trim(); own(n); } } });
 $('sum').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && (e.target.dataset.k || e.target.dataset.f)) { e.preventDefault(); e.target.blur(); } };
-$('sum').onclick = e => { const d = e.target.dataset, n = open; if (d.t) play(+d.t); if (d.c) { const x = n.sum.todos.find(y => y.id === d.c); x.done = e.target.checked; e.target.closest('li').classList.toggle('done', x.done); own(n); }
+$('sum').onclick = e => { const d = (e.target.closest('button') || e.target).dataset, n = open; if (d.go) $('s-' + d.go).scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); if (d.t) play(+d.t); if (d.c) { const x = n.sum.todos.find(y => y.id === d.c); x.done = e.target.checked; e.target.closest('li').classList.toggle('done', x.done); own(n); }
   if (d.add) { const x = { id: Math.random().toString(36).slice(2, 9), text: '', at: null, who: '', due: '', done: false }; n.sum[d.add].push(x); sum(); $('sum').querySelector(`.txt[data-id="${x.id}"]`).focus(); }
   if (d.w) { tab = 'all'; tabs(); const g = n.segs.find(s => s.text.includes(d.w)); all(d.w); if (g) $('all').querySelector(`[data-i="${g.id}"]`)?.scrollIntoView({ block: 'center' }); } };
 
 const row = (n, g, i, w) => { const p = n.segs[i - 1], who = g.sp != null && (!p || p.sp !== g.sp); const text = w ? esc(g.text).split(esc(w)).join(`<mark>${esc(w)}</mark>`) : esc(g.text);
-  return `<div class="row${g.id === on ? ' on' : ''}" data-i="${esc(g.id)}">${who ? `<button class="who" data-who="${g.sp}"><i style="background:${HUE[g.sp % 8]}"></i>${esc(n.names[g.sp])}</button>` : ''}${editing === g.id ? `<textarea aria-label="発言を直す">${esc(g.text)}</textarea><div class="acts" style="padding:0"><button data-a="save">保存</button><button data-a="cancel">やめる</button></div>` : `<div class="say${g.star ? ' star' : ''}" role="button" tabindex="0"><time>${clock(g.a)}</time><span>${text}</span></div>${g.id === on ? `<div class="acts"><button data-a="edit">直す</button><button data-a="star">${g.star ? '重要を外す' : '重要にする'}</button>${n.state === 'done' ? KEYS.slice(1).map((k, i) => `<button data-a="put" data-k="${k}">${(KIND[n.kind] || KIND.会議)[i + 1].replace('・確認が必要なこと', '')}に入れる</button>`).join('') : ''}${g.sp != null ? '<button data-a="who">話者を変える</button>' : ''}</div>` : ''}`}</div>`; };
+  return `<div class="row${g.id === on ? ' on' : ''}" data-i="${esc(g.id)}">${who ? `<button class="who" data-who="${g.sp}"><i style="background:${HUE[g.sp % 8]}" aria-hidden="true">${esc([...n.names[g.sp].replace(/^話者/, '')][0] || '')}</i>${esc(n.names[g.sp])}</button>` : ''}${editing === g.id ? `<textarea aria-label="発言を直す">${esc(g.text)}</textarea><div class="acts" style="padding:0"><button data-a="save">保存</button><button data-a="cancel">やめる</button></div>` : `<div class="say${g.star ? ' star' : ''}" role="button" tabindex="0"><time>${clock(g.a)}</time><span>${text}</span></div>${g.id === on ? `<div class="acts"><button data-a="edit">直す</button><button data-a="star">${g.star ? '重要を外す' : '重要にする'}</button>${n.state === 'done' ? KEYS.slice(1).map((k, i) => `<button data-a="put" data-k="${k}" class="${k}">${(KIND[n.kind] || KIND.会議)[i + 1].replace('・確認が必要なこと', '')}に入れる</button>`).join('') : ''}${g.sp != null ? '<button data-a="who">話者を変える</button>' : ''}</div>` : ''}`}</div>`; };
 function all(w) { const n = open; if (editing) return; $('all').innerHTML = n.segs.map((g, i) => row(n, g, i, w)).join('') || `<p class="none" style="margin-top:20px">${n.state === 'done' ? '声が見つかりませんでした。' : '文字になった発言から順に表示します。'}</p>`; }
 function paint(id) { const n = open, i = n.segs.findIndex(s => s.id === id), el = i >= 0 && $('all').querySelector(`[data-i="${CSS.escape(id)}"]`); if (el) el.outerHTML = row(n, n.segs[i], i); }
 function select(id) { if (on === id || editing) return; const o = on; on = id; if (o) paint(o); if (id) paint(id); }
@@ -283,11 +287,12 @@ async function sound(t) {
 }
 async function play(t) { if (!await sound(t == null ? here() : Math.max(0, t - .3))) return; au.play().catch(() => toast('もう一度押すと再生します')); }
 au.onended = () => { if (pb && open?.id === pb.id && pb.off + WIN < open.sec) play(pb.off + WIN + .3); };
-let rate = 1; $('rate').onclick = () => { rate = { 1: 1.5, 1.5: 2, 2: .75, .75: 1 }[rate]; au.playbackRate = rate; $('rate').textContent = rate + '倍'; };
+const fill = () => { const s = $('seek'); s.style.setProperty('--v', (+s.value / (+s.max || 1) * 100).toFixed(2) + '%'); };
+let rate = 1; $('rate').onclick = () => { rate = { 1: 1.5, 1.5: 2, 2: .75, .75: 1 }[rate]; au.playbackRate = rate; $('rate').textContent = rate + '倍'; $('rate').setAttribute('aria-label', `再生速度 ${rate}倍`); };
 $('pp').onclick = () => au.paused ? play() : au.pause();
-au.onplay = au.onpause = () => { $('pp').textContent = au.paused ? '再生' : '停止'; };
-au.ontimeupdate = () => { if (moving || !pb || pb.id !== open?.id) return; const t = here(); $('pt').textContent = clock(t); $('seek').value = t; if (!au.paused && open) { const g = open.segs.find(s => t >= s.a - .35 && t < s.b); if (g) select(g.id); } };
-$('seek').oninput = () => { $('pt').textContent = clock(+$('seek').value); };
+au.onplay = au.onpause = () => { $('pp').innerHTML = au.paused ? icon('play') + '再生' : icon('pause') + '停止'; };
+au.ontimeupdate = () => { if (moving || !pb || pb.id !== open?.id) return; const t = here(); $('pt').textContent = clock(t); $('seek').value = t; fill(); if (!au.paused && open) { const g = open.segs.find(s => t >= s.a - .35 && t < s.b); if (g) select(g.id); } };
+$('seek').oninput = () => { fill(); $('pt').textContent = clock(+$('seek').value); };
 $('seek').onchange = async () => { const go = !au.paused; if (await sound(+$('seek').value) && go) au.play().catch(() => {}); };
 
 /* ---- 書き出し ---- */
@@ -335,7 +340,7 @@ function restore(n) {
 async function settings() {
   const hi = await fetch('models/manifest.json').then(r => r.json()).then(j => !!j.accurate).catch(() => true);
   const e = await navigator.storage?.estimate?.().catch(() => null);
-  dialog(`<h2>設定</h2><h3>文字起こしの精度</h3><label class="ck"><input type="radio" name="m" value="light" ${model() === 'light' ? 'checked' : ''}><span><b>標準</b>（約${self.claude ? 240 : 200}MB）<br>スマホ向け。速くて軽い</span></label><label class="ck" ${hi ? '' : 'hidden'}><input type="radio" name="m" value="accurate" ${model() === 'accurate' ? 'checked' : ''}><span><b>高精度</b>（約520MB）<br>パソコン向け。誤りが減る。iPhoneではメモリ不足で動かないことがあります</span></label>
+  dialog(`<h2>設定</h2><h3>文字起こしの精度</h3><label class="ck"><input type="radio" name="m" value="light" ${model() === 'light' ? 'checked' : ''}><span><b>標準</b>（約${self.claude ? 240 : 200}MB）<br>スマホ向け。速くて軽い</span></label><label class="ck" ${hi ? '' : 'hidden'}><input type="radio" name="m" value="accurate" ${model() === 'accurate' ? 'checked' : ''}><span><b>高精度</b>（約520MB）<br>誤りが減る。新しめのスマホやパソコン向け。iPhoneではメモリ不足で動かないことがあります</span></label>
   <h3>話者</h3><label class="ck"><input id="sp" type="checkbox" ${set.split ? 'checked' : ''}><span>終わったら自動で話者を分ける</span></label>
   <h3>言葉の登録</h3><p>人名や専門用語の間違いを、いつも自動で直します。</p><div id="dc"></div><button id="da" class="quiet">言葉を追加</button>
   <h3>控えと移行</h3><p>文字とまとめをファイルに保存します（音声は含みません）。</p><div class="opts"><button id="bk">控えを保存</button><button id="rs">控えから戻す</button><input id="rf" type="file" accept=".json,application/json" hidden><button data-x class="main">閉じる</button></div><p>${e?.usage ? `使用中の容量 約${Math.round(e.usage / 1e6)}MB。` : ''}データはこのブラウザの中だけにあります。閲覧データを消すと議事録も消えるため、控えを残してください。</p><p>アプリの版: ${esc(await version() || '不明')}</p>`, (d, close) => {
@@ -368,7 +373,7 @@ const version = async () => { try { return (await caches.keys()).filter(k => k.s
 function route() {
   if (live) return show('rec');
   const n = notes.find(x => x.id === location.hash.slice(1)); if (open !== n) { au.pause(); au.removeAttribute('src'); pb = null; $('pt').textContent = '0:00'; $('seek').value = 0; on = editing = null; } 
-  open = n || null; if (n) { tab = 'sum'; if (n.state === 'todo') tab = 'all'; $('seek').max = n.sec; show('note'); draw(); scrollTo(0, 0); } else { show('home'); list(); status(); }
+  open = n || null; if (n) { tab = 'sum'; if (n.state === 'todo') tab = 'all'; $('seek').max = n.sec; fill(); show('note'); draw(); scrollTo(0, 0); } else { show('home'); list(); status(); }
 }
 addEventListener('hashchange', route); addEventListener('beforeunload', e => { if (live || importing) e.preventDefault(); });
 (async () => {
